@@ -118,8 +118,10 @@ qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de par
 | Échanges    | REST + RabbitMQ (AMQP)      | Schéma d'architecture du SI                               |
 | API         | REST versionnée (`/v1`)     | Contrats stables pour les fronts et Kong (ENF-08)         |
 | CI          | GitHub Actions : Clippy, fmt, nextest | SCRUM-62 « Création de la CI/CD Rust »          |
+| Framework HTTP | Axum (sur Tokio)         | Le plus répandu en Rust ; routes = simples fonctions, sans macros ; même runtime Tokio que le driver `mongodb` et le client `lapin` |
+| Logs        | `tracing`, sortie JSON      | Logs structurés exploitables par la supervision (ENF-11)  |
 
 Risque relevé par la matrice : l'expérience de l'équipe en Rust est limitée. Le code doit
 rester simple et lisible plutôt qu'astucieux.
 
-Restent à choisir : framework HTTP, driver MongoDB, client AMQP, conteneurisation.
+Restent à choisir : driver MongoDB, client AMQP, conteneurisation.

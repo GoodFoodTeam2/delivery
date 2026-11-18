@@ -4,9 +4,10 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 
 ## Projet
 
-Microservice **Livraison** de GoodFood (Rust, édition 2024, base NoSQL MongoDB, événements
-RabbitMQ). Le dépôt n'en est qu'au squelette : aucun framework ni aucune dépendance n'est
-encore choisi.
+Microservice **Livraison** de GoodFood (Rust, édition 2024, Axum + Tokio, base NoSQL MongoDB,
+événements RabbitMQ). Le serveur HTTP est en place ; le driver MongoDB et le client AMQP ne
+sont pas encore choisis.
+Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 En bref :
@@ -85,7 +86,14 @@ En bref :
 - Tests unitaires dans un module `#[cfg(test)] mod tests` du fichier testé ; tests
   d'intégration dans `tests/`.
 - Ajouter une dépendance seulement quand elle sert, et en discuter si elle structure le
-  projet (framework HTTP, driver MongoDB, client AMQP).
+  projet (driver MongoDB, client AMQP).
+- Structure : `src/lib.rs` construit le routeur (`app()`, routes sous `/v1`), `src/main.rs`
+  ne fait que le démarrage (logs, configuration, arrêt propre). Chaque module de domaine
+  expose une fonction `router()` fusionnée dans `app()`. Les tests d'intégration appellent
+  `delivery::app()` directement (`tower::ServiceExt::oneshot`), sans ouvrir de port.
+- Configuration dans `src/config.rs` : toute nouvelle variable passe par
+  `Config::from_lookup`, testable sans toucher à l'environnement du processus
+  (`std::env::set_var` est `unsafe` en édition 2024).
 
 ## Données
 
