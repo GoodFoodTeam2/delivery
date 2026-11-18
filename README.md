@@ -8,8 +8,8 @@ briques du SI via l'API Gateway (Kong).
 > Contexte, périmètre fonctionnel et choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-> ⚠️ **Projet en démarrage.** L'environnement est en place (serveur HTTP, MongoDB, Docker,
-> documentation d'API) mais aucune fonctionnalité métier n'est encore développée.
+> ⚠️ **Projet en cours.** Disponible : les créneaux de livraison d'un restaurant (SCRUM-103).
+> La création des livraisons à partir des événements de commande arrive ensuite.
 
 ## Stack
 
@@ -91,8 +91,41 @@ Toutes les routes métier sont versionnées (`/v1`).
 | Route            | Rôle                                                                |
 | ---------------- | ------------------------------------------------------------------- |
 | `GET /v1/health` | `200` `{"status":"ok","database":"up"}` si le service et sa base répondent, `503` `{"status":"degraded","database":"down"}` si MongoDB est injoignable |
+| `GET /v1/restaurants/{restaurantId}/delivery-slots?date=AAAA-MM-JJ` | Créneaux de livraison proposés au client lors de la commande (voir ci-dessous) |
 
 Chaque requête produit une ligne de log JSON (méthode, chemin, statut, durée).
+Les erreurs suivent le format des services NestJS :
+`{"statusCode": 404, "message": "Restaurant introuvable", "error": "Not Found"}`.
+
+### Créneaux de livraison
+
+`GET /v1/restaurants/smash-capitole/delivery-slots?date=2026-11-20`
+
+`restaurantId` accepte l'identifiant (UUID) ou le slug du restaurant ; `date` est facultative
+(par défaut : aujourd'hui, dans le fuseau du restaurant).
+
+```json
+{
+  "restaurantId": "01a181e3-dd36-735f-8c45-f1c0669670fe",
+  "date": "2026-11-20",
+  "timezone": "Europe/Paris",
+  "slots": [
+    { "startsAt": "2026-11-20T11:15:00+01:00", "endsAt": "2026-11-20T11:30:00+01:00" }
+  ]
+}
+```
+
+Règles (horaires, fuseau et temps de préparation lus dans le Catalogue) :
+
+- un créneau toutes les 15 minutes, aligné sur :00, :15, :30, :45 en heure locale ;
+- premier créneau d'un service : ouverture + temps de préparation (arrondi au quart d'heure
+  suivant) ; dernier : l'heure de fermeture ;
+- au plus tôt : maintenant + temps de préparation + 15 minutes de trajet ;
+- jusqu'à 7 jours à l'avance (aujourd'hui + 6 jours).
+
+`slots` vide : restaurant fermé ou plus de créneau ce jour-là. Erreurs : `400` date mal
+formée, `404` restaurant inconnu, `422` date passée ou au-delà de 7 jours, `503` Catalogue
+indisponible. `startsAt` est la valeur à transmettre à la commande.
 
 ## Développement sans Docker pour l'API
 
@@ -102,6 +135,13 @@ cargo run                    # lit .env : MONGO_URI=mongodb://localhost:27019/?d
 ```
 
 Si MongoDB ne répond pas, le service démarre quand même et `/v1/health` renvoie `503`.
+
+### Le Catalogue
+
+Les créneaux dépendent des horaires des restaurants, lus dans le **Catalogue**
+(dépôt `GoodFoodTeam2/catalogue`). Pour des données réelles, lancer le Catalogue sur la même
+machine (`docker compose watch` puis `docker compose exec api npm run seed` dans son dépôt) :
+la Livraison le joint sur `localhost:3000`, ou `host.docker.internal:3000` depuis Docker.
 `Ctrl+C` (ou `SIGTERM`, envoyé par Docker) arrête le serveur proprement.
 
 ## Variables d'environnement
@@ -118,6 +158,9 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `MONGO_DB`                   | delivery   | Nom de la base                                             |
 | `MONGO_EXPOSED_PORT`         | 27019      | Port MongoDB exposé sur la machine hôte                    |
 | `MONGO_EXPRESS_EXPOSED_PORT` | 8083       | Port de Mongo Express sur la machine hôte                  |
+| `CATALOGUE_URL`              | `http://localhost:3000` | URL du Catalogue (http uniquement, appel interne)  |
+| `CATALOGUE_URL_FROM_DOCKER`  | `http://host.docker.internal:3000` | URL du Catalogue utilisée par le conteneur `api` |
+| `CATALOGUE_TIMEOUT_MS`       | 3000       | Délai maximal d'un appel au Catalogue                      |
 
 ## Commandes cargo
 
@@ -163,8 +206,12 @@ src/                code source Rust
   main.rs           démarrage : .env, logs, configuration, base, arrêt propre
   config.rs         configuration lue depuis les variables d'environnement
   database.rs       connexion à MongoDB
+  catalogue.rs      client du Catalogue (horaires, fuseau, temps de préparation)
+  clock.rs          horloge, figée dans les tests
+  error.rs          format des réponses d'erreur
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
+  slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)
 docs/               documentation projet (architecture, décisions)
 .github/            pipeline CI

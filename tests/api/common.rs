@@ -2,29 +2,136 @@
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::Path;
 use axum::http::{Request, StatusCode};
+use axum::routing::get as get_route;
+use chrono::{DateTime, Utc};
+use delivery::catalogue::CatalogueClient;
+use delivery::clock::Clock;
 use delivery::config::{DEFAULT_MONGO_DB, DEFAULT_MONGO_URI};
 use delivery::{AppState, database};
 use http_body_util::BodyExt;
+use mongodb::Database;
+use reqwest::Url;
+use std::time::Duration;
 use tower::ServiceExt;
 
-/// Application branchée sur la base de test : `MONGO_URI` si définie (CI), sinon la base
-/// lancée par `docker compose up -d mongo`.
-pub async fn app_with_database() -> Router {
+/// Heure figée des tests : mercredi 18 novembre 2026, 11:00 à Paris.
+pub const NOW: &str = "2026-11-18T10:00:00Z";
+
+/// Identifiant et slug du restaurant de test (`restaurant_fixture`).
+pub const RESTAURANT_ID: &str = "0194f3b0-0000-7000-8000-000000000001";
+pub const RESTAURANT_SLUG: &str = "smash-capitole";
+
+/// URL d'un Catalogue injoignable (port fermé).
+pub const UNREACHABLE_CATALOGUE: &str = "http://127.0.0.1:1";
+
+pub fn now() -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(NOW).unwrap().to_utc()
+}
+
+fn state(db: Database, catalogue_url: &str, clock: Clock) -> AppState {
+    let catalogue =
+        CatalogueClient::new(Url::parse(catalogue_url).unwrap(), Duration::from_secs(2)).unwrap();
+    AppState {
+        db,
+        catalogue,
+        clock,
+    }
+}
+
+/// Base de test : `MONGO_URI` si définie (CI), sinon la base lancée par
+/// `docker compose up -d mongo`.
+async fn test_database() -> Database {
     let uri = std::env::var("MONGO_URI").unwrap_or_else(|_| DEFAULT_MONGO_URI.to_string());
     let db = database::connect(&uri, DEFAULT_MONGO_DB).await.unwrap();
     assert!(
         database::ping(&db).await.is_ok(),
         "MongoDB injoignable sur {uri} : lancer `docker compose up -d mongo` avant les tests"
     );
-    delivery::app(AppState { db })
+    db
 }
 
-/// Application branchée sur une base injoignable (port fermé, délai court).
-pub async fn app_without_database() -> Router {
+/// Base injoignable (port fermé, délai court).
+async fn unreachable_database() -> Database {
     let uri = "mongodb://127.0.0.1:1/?directConnection=true&serverSelectionTimeoutMS=200";
-    let db = database::connect(uri, DEFAULT_MONGO_DB).await.unwrap();
-    delivery::app(AppState { db })
+    database::connect(uri, DEFAULT_MONGO_DB).await.unwrap()
+}
+
+/// Application branchée sur la base de test.
+pub async fn app_with_database() -> Router {
+    let db = test_database().await;
+    delivery::app(state(db, UNREACHABLE_CATALOGUE, Clock::System))
+}
+
+/// Application branchée sur une base injoignable.
+pub async fn app_without_database() -> Router {
+    let db = unreachable_database().await;
+    delivery::app(state(db, UNREACHABLE_CATALOGUE, Clock::System))
+}
+
+/// Application branchée sur le Catalogue donné, à l'heure figée `NOW`.
+pub async fn app_with_catalogue(catalogue_url: &str) -> Router {
+    let db = unreachable_database().await;
+    delivery::app(state(db, catalogue_url, Clock::Fixed(now())))
+}
+
+/// Restaurant au format de l'API du Catalogue : Paris, 20 min de préparation, ouvert du
+/// lundi au samedi (11:30–14:30 et 18:30–22:30), fermé le dimanche.
+pub fn restaurant_fixture() -> serde_json::Value {
+    let opening_hours: Vec<serde_json::Value> = (1..=6)
+        .flat_map(|day| {
+            [
+                serde_json::json!({ "dayOfWeek": day, "opensAt": "11:30", "closesAt": "14:30" }),
+                serde_json::json!({ "dayOfWeek": day, "opensAt": "18:30", "closesAt": "22:30" }),
+            ]
+        })
+        .collect();
+    serde_json::json!({
+        "id": RESTAURANT_ID,
+        "slug": RESTAURANT_SLUG,
+        "name": "Smash Capitole",
+        "timezone": "Europe/Paris",
+        "currencyCode": "EUR",
+        "deliveryFeeCents": 290,
+        "minimumOrderCents": 1000,
+        "preparationMinutes": 20,
+        "openingHours": opening_hours,
+    })
+}
+
+/// Lance un faux Catalogue sur un port libre ; il connaît un seul restaurant (par
+/// identifiant ou par slug). Renvoie son URL de base.
+pub async fn spawn_catalogue(restaurant: serde_json::Value) -> String {
+    let router = Router::new().route(
+        "/v1/restaurants/{idOrSlug}",
+        get_route(move |Path(id_or_slug): Path<String>| {
+            let restaurant = restaurant.clone();
+            async move {
+                if restaurant["id"] == id_or_slug || restaurant["slug"] == id_or_slug {
+                    Ok(axum::Json(restaurant))
+                } else {
+                    Err(StatusCode::NOT_FOUND)
+                }
+            }
+        }),
+    );
+    spawn(router).await
+}
+
+/// Lance un faux Catalogue qui répond toujours 500.
+pub async fn spawn_failing_catalogue() -> String {
+    let router = Router::new().fallback(|| async { StatusCode::INTERNAL_SERVER_ERROR });
+    spawn(router).await
+}
+
+async fn spawn(router: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    format!("http://{addr}")
 }
 
 /// Envoie une requête GET à l'application sans ouvrir de port.
@@ -40,4 +147,12 @@ pub async fn get(app: Router, uri: &str) -> (StatusCode, Vec<u8>) {
         .to_bytes()
         .to_vec();
     (status, body)
+}
+
+/// Comme `get`, avec le corps décodé en JSON.
+pub async fn get_json(app: Router, uri: &str) -> (StatusCode, serde_json::Value) {
+    let (status, body) = get(app, uri).await;
+    let json = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| panic!("corps non JSON : {}", String::from_utf8_lossy(&body)));
+    (status, json)
 }

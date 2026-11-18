@@ -9,6 +9,7 @@ async fn serves_openapi_spec() {
     assert_eq!(status, StatusCode::OK);
     let spec: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(spec["paths"]["/v1/health"]["get"].is_object());
+    assert!(spec["paths"]["/v1/restaurants/{restaurantId}/delivery-slots"]["get"].is_object());
 }
 
 #[tokio::test]
