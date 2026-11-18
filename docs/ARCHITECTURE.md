@@ -117,11 +117,19 @@ qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de par
 | Base        | NoSQL (MongoDB)             | Dossier d'architecture : données évolutives, même choix que la Commande |
 | Échanges    | REST + RabbitMQ (AMQP)      | Schéma d'architecture du SI                               |
 | API         | REST versionnée (`/v1`)     | Contrats stables pour les fronts et Kong (ENF-08)         |
-| CI          | GitHub Actions : Clippy, fmt, nextest | SCRUM-62 « Création de la CI/CD Rust »          |
+| CI          | GitHub Actions : Clippy, fmt, tests avec MongoDB, MSRV ; images Docker sur les PR vers `main` | SCRUM-62 « Création de la CI/CD Rust » |
 | Framework HTTP | Axum (sur Tokio)         | Le plus répandu en Rust ; routes = simples fonctions, sans macros ; même runtime Tokio que le driver `mongodb` et le client `lapin` |
+| Driver MongoDB | `mongodb` (officiel)     | Maintenu par MongoDB, asynchrone sur Tokio                |
+| Replica set | Un nœud en dev (`rs0`)      | Transactions multi-documents et change streams (suivi en temps réel) ; même fonctionnement que la Commande |
+| Version de Rust | 1.89 minimum (`rust-version`) | Version exigée par les dépendances ; vérifiée en CI |
 | Logs        | `tracing`, sortie JSON      | Logs structurés exploitables par la supervision (ENF-11)  |
+| Documentation d'API | OpenAPI / Swagger (`/docs/`), via `utoipa` | Générée depuis le code, comme le Swagger des services NestJS |
+| Santé       | `GET /v1/health` vérifie MongoDB, `503` si injoignable | Kong et l'orchestrateur écartent une instance sans base (ENF-01) |
+| Environnement dev | Docker Compose + `watch` | Même fonctionnement que le Catalogue et la Commande     |
+| Image de prod | Dockerfile multi-stage, image distroless non root | Image minimale, sans shell (ENF-05) |
 
 Risque relevé par la matrice : l'expérience de l'équipe en Rust est limitée. Le code doit
 rester simple et lisible plutôt qu'astucieux.
 
-Restent à choisir : driver MongoDB, client AMQP, conteneurisation.
+Reste à choisir : le client AMQP (avec la première fonctionnalité qui échange des
+événements avec la Commande).

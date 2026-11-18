@@ -1,0 +1,5 @@
+//! Tests d'intégration de l'API : un seul binaire de test, un module par domaine.
+
+mod common;
+mod health;
+mod openapi;

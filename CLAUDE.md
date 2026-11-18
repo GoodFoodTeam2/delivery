@@ -4,9 +4,10 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 
 ## Projet
 
-Microservice **Livraison** de GoodFood (Rust, édition 2024, Axum + Tokio, base NoSQL MongoDB,
-événements RabbitMQ). Le serveur HTTP est en place ; le driver MongoDB et le client AMQP ne
-sont pas encore choisis.
+Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tokio, MongoDB via
+le driver officiel `mongodb`, événements RabbitMQ). L'environnement est en place (serveur,
+base, Docker, Swagger) ; aucune fonctionnalité métier n'est encore développée et le client
+AMQP n'est pas encore choisi.
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -36,9 +37,15 @@ En bref :
   ```bash
   cargo clippy --all-targets -- -D warnings
   cargo fmt --all --check
-  cargo nextest run        # ou cargo test si cargo-nextest n'est pas installé
+  docker compose up -d mongo   # base nécessaire aux tests d'intégration
+  cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
   cargo build --release
   ```
+
+  La CI vérifie aussi la compilation avec Rust 1.89 (`rust-version`) : ne pas utiliser de
+  fonctionnalité plus récente sans relever `rust-version`. Les images Docker ne sont testées
+  en CI que sur les PR vers `main` : après une modification du `Dockerfile` ou de
+  `docker-compose.yml`, les tester en local (`docker compose up --build`).
 
 ## Méthodologie
 
@@ -84,13 +91,19 @@ En bref :
   disponibles et les siennes, un franchisé celles de son restaurant.
 - Consommation d'événements idempotente (un même message peut arriver deux fois).
 - Tests unitaires dans un module `#[cfg(test)] mod tests` du fichier testé ; tests
-  d'intégration dans `tests/`.
+  d'intégration dans `tests/api/` : un seul binaire (`main.rs`), un module par domaine,
+  outils partagés dans `common.rs` (`app_with_database()`, `app_without_database()`, `get()`).
 - Ajouter une dépendance seulement quand elle sert, et en discuter si elle structure le
-  projet (driver MongoDB, client AMQP).
-- Structure : `src/lib.rs` construit le routeur (`app()`, routes sous `/v1`), `src/main.rs`
-  ne fait que le démarrage (logs, configuration, arrêt propre). Chaque module de domaine
-  expose une fonction `router()` fusionnée dans `app()`. Les tests d'intégration appellent
-  `delivery::app()` directement (`tower::ServiceExt::oneshot`), sans ouvrir de port.
+  projet (client AMQP).
+- Structure : `src/lib.rs` construit le routeur (`app(AppState)`, routes sous `/v1`),
+  `src/main.rs` ne fait que le démarrage (.env, logs, configuration, base, arrêt propre).
+  Chaque module de domaine expose une fonction `router() -> Router<AppState>` fusionnée dans
+  `app()`. `AppState` ne contient que des accès à des ressources externes (la `Database`).
+  Les tests d'intégration appellent `delivery::app()` directement
+  (`tower::ServiceExt::oneshot`), sans ouvrir de port.
+- Toute route est documentée avec `#[utoipa::path(...)]` (chemin complet, `/v1/...`) et
+  ajoutée dans `paths(...)` de `src/openapi.rs` ; les types de requête et de réponse dérivent
+  `ToSchema`. Swagger UI : `/docs/`, spécification : `/docs-json`.
 - Configuration dans `src/config.rs` : toute nouvelle variable passe par
   `Config::from_lookup`, testable sans toucher à l'environnement du processus
   (`std::env::set_var` est `unsafe` en édition 2024).
@@ -108,3 +121,12 @@ En bref :
   nécessaires à la livraison (`orderNumber`, adresse de livraison, heure souhaitée).
 - Garder l'historique horodaté des changements d'état : il alimente la frise de suivi client.
 - API REST versionnée (`/v1/...`), exposée uniquement via Kong.
+
+## Environnement
+
+- `docker compose watch` lance l'API (`api`), MongoDB (`mongo`, replica set `rs0`) et
+  Mongo Express (`mongo-express`).
+- Depuis le conteneur, la base est joignable sur `mongo:27017` ; depuis l'hôte, sur
+  `localhost:27019` (`directConnection=true`). API sur `localhost:3002`, Mongo Express sur
+  `localhost:8083`.
+- Image de production : cible `production` du `Dockerfile` (distroless, sans shell, non root).
