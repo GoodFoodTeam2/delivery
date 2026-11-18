@@ -1,9 +1,13 @@
 use delivery::config::Config;
+use delivery::{AppState, database};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    // Charge `.env` s'il existe (développement local) ; les variables déjà définies priment.
+    let dotenv = dotenvy::dotenv();
+
     // Logs structurés en JSON ; niveau réglable avec RUST_LOG (info par défaut).
     tracing_subscriber::fmt()
         .json()
@@ -11,6 +15,13 @@ async fn main() {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
+
+    if let Err(err) = dotenv
+        && !err.not_found()
+    {
+        tracing::error!(error = %err, "fichier .env illisible");
+        std::process::exit(1);
+    }
 
     if let Err(err) = run().await {
         tracing::error!(error = %err, "arrêt du service Livraison sur erreur");
@@ -20,11 +31,19 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
+
+    let db = database::connect(&config.mongo_uri, &config.mongo_db).await?;
+    match database::ping(&db).await {
+        Ok(()) => tracing::info!(database = %config.mongo_db, "connexion à MongoDB établie"),
+        // Le service démarre quand même : /v1/health renvoie 503 tant que la base ne répond pas.
+        Err(err) => tracing::warn!(error = %err, "MongoDB injoignable au démarrage"),
+    }
+
     let addr = config.socket_addr();
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "service Livraison démarré");
 
-    axum::serve(listener, delivery::app())
+    axum::serve(listener, delivery::app(AppState { db }))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
