@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use delivery::catalogue::CatalogueClient;
 use delivery::clock::Clock;
 use delivery::config::{DEFAULT_MONGO_DB, DEFAULT_MONGO_URI};
+use delivery::events::consumer::EventBusStatus;
 use delivery::{AppState, database};
 use http_body_util::BodyExt;
 use mongodb::Database;
@@ -37,14 +38,20 @@ fn state(db: Database, catalogue_url: &str, clock: Clock) -> AppState {
         db,
         catalogue,
         clock,
+        event_bus: EventBusStatus::default(),
     }
 }
 
 /// Base de test : `MONGO_URI` si définie (CI), sinon la base lancée par
 /// `docker compose up -d mongo`.
 async fn test_database() -> Database {
+    named_test_database(DEFAULT_MONGO_DB).await
+}
+
+/// Base de test portant le nom donné (une base par test pour les isoler).
+pub async fn named_test_database(name: &str) -> Database {
     let uri = std::env::var("MONGO_URI").unwrap_or_else(|_| DEFAULT_MONGO_URI.to_string());
-    let db = database::connect(&uri, DEFAULT_MONGO_DB).await.unwrap();
+    let db = database::connect(&uri, name).await.unwrap();
     assert!(
         database::ping(&db).await.is_ok(),
         "MongoDB injoignable sur {uri} : lancer `docker compose up -d mongo` avant les tests"
@@ -58,10 +65,12 @@ async fn unreachable_database() -> Database {
     database::connect(uri, DEFAULT_MONGO_DB).await.unwrap()
 }
 
-/// Application branchée sur la base de test.
-pub async fn app_with_database() -> Router {
+/// Application branchée sur la base de test, avec l'Event Bus connecté ou non.
+pub async fn app_with_database(event_bus_up: bool) -> Router {
     let db = test_database().await;
-    delivery::app(state(db, UNREACHABLE_CATALOGUE, Clock::System))
+    let state = state(db, UNREACHABLE_CATALOGUE, Clock::System);
+    state.event_bus.set_up(event_bus_up);
+    delivery::app(state)
 }
 
 /// Application branchée sur une base injoignable.

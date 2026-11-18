@@ -4,7 +4,9 @@ pub mod catalogue;
 pub mod clock;
 pub mod config;
 pub mod database;
+pub mod deliveries;
 pub mod error;
+pub mod events;
 pub mod health;
 pub mod openapi;
 pub mod slots;
@@ -16,6 +18,7 @@ use tracing::Level;
 
 use crate::catalogue::CatalogueClient;
 use crate::clock::Clock;
+use crate::events::consumer::EventBusStatus;
 
 /// État partagé par toutes les routes. Il ne contient que des accès à des ressources
 /// externes : le service ne garde aucune donnée en mémoire entre deux requêtes.
@@ -24,6 +27,8 @@ pub struct AppState {
     pub db: Database,
     pub catalogue: CatalogueClient,
     pub clock: Clock,
+    /// Connexion à l'Event Bus, tenue à jour par le consommateur d'événements.
+    pub event_bus: EventBusStatus,
 }
 
 /// Construit le routeur de l'application. Toutes les routes métier sont versionnées sous

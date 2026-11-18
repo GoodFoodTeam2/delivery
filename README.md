@@ -8,8 +8,9 @@ briques du SI via l'API Gateway (Kong).
 > Contexte, périmètre fonctionnel et choix d'architecture : voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 > Conventions de branches, commits et PR : voir [CONTRIBUTING.md](CONTRIBUTING.md).
 
-> ⚠️ **Projet en cours.** Disponible : les créneaux de livraison d'un restaurant (SCRUM-103).
-> La création des livraisons à partir des événements de commande arrive ensuite.
+> ⚠️ **Projet en cours.** Disponible (SCRUM-103) : les créneaux de livraison d'un restaurant
+> et la création des livraisons à partir des événements de la Commande. Le suivi de la
+> livraison (SCRUM-104) arrive ensuite.
 
 ## Stack
 
@@ -18,7 +19,7 @@ briques du SI via l'API Gateway (Kong).
 | Langage           | Rust ≥ 1.89, édition 2024                          |
 | Framework HTTP    | Axum 0.8 (runtime Tokio)                           |
 | Base de données   | MongoDB 8 (base dédiée au service, driver officiel `mongodb`) |
-| Événements        | RabbitMQ (AMQP), client à choisir                  |
+| Événements        | RabbitMQ 4 (AMQP), client `lapin`                  |
 | Documentation API | OpenAPI / Swagger UI (`utoipa`)                    |
 | Logs              | `tracing`, sortie JSON                             |
 | Conteneurisation  | Docker / Docker Compose                            |
@@ -45,13 +46,15 @@ cp .env.example .env
 docker compose watch
 ```
 
-L'API répond sur <http://localhost:3002> et MongoDB sur `localhost:27019`.
+L'API répond sur <http://localhost:3002>, MongoDB sur `localhost:27019` et RabbitMQ sur
+`localhost:5673` (interface de gestion : <http://localhost:15673>, goodfood / goodfood).
 Le premier lancement compile les dépendances dans l'image (quelques minutes) ; les suivants
 sont rapides.
 
-> Les ports **3002** et **27019** évitent les conflits avec le Catalogue (3000), la Commande
-> (3001 et 27018) et un MongoDB installé sur la machine (27017). Ils se changent avec
-> `APP_EXPOSED_PORT` et `MONGO_EXPOSED_PORT`.
+> Les ports **3002**, **27019**, **5673** et **15673** évitent les conflits avec le Catalogue
+> (3000), la Commande (3001, 27018, 5672, 15672) et un MongoDB installé sur la machine (27017).
+> Ils se changent avec `APP_EXPOSED_PORT`, `MONGO_EXPOSED_PORT`, `RABBITMQ_EXPOSED_PORT` et
+> `RABBITMQ_MANAGEMENT_EXPOSED_PORT`.
 
 MongoDB tourne en **replica set à un nœud** (`rs0`), initialisé automatiquement au premier
 démarrage : c'est nécessaire pour les transactions multi-documents et les change streams.
@@ -74,7 +77,7 @@ Le port se change avec `MONGO_EXPRESS_EXPOSED_PORT`.
 ### Commandes utiles
 
 ```bash
-docker compose up -d mongo         # lancer uniquement la base (API ou tests en local)
+docker compose up -d mongo rabbitmq   # lancer uniquement la base et le bus (API ou tests en local)
 docker compose logs -f api         # suivre les logs de l'API
 docker compose exec mongo mongosh delivery   # console MongoDB
 docker compose down                # arrêter (les données sont conservées)
@@ -90,7 +93,7 @@ Toutes les routes métier sont versionnées (`/v1`).
 
 | Route            | Rôle                                                                |
 | ---------------- | ------------------------------------------------------------------- |
-| `GET /v1/health` | `200` `{"status":"ok","database":"up"}` si le service et sa base répondent, `503` `{"status":"degraded","database":"down"}` si MongoDB est injoignable |
+| `GET /v1/health` | `200` `{"status":"ok","database":"up","eventBus":"up"}` si tout répond ; `200` avec `"status":"degraded"` si RabbitMQ est injoignable (l'API fonctionne encore) ; `503` si MongoDB est injoignable |
 | `GET /v1/restaurants/{restaurantId}/delivery-slots?date=AAAA-MM-JJ` | Créneaux de livraison proposés au client lors de la commande (voir ci-dessous) |
 
 Chaque requête produit une ligne de log JSON (méthode, chemin, statut, durée).
@@ -127,14 +130,30 @@ Règles (horaires, fuseau et temps de préparation lus dans le Catalogue) :
 formée, `404` restaurant inconnu, `422` date passée ou au-delà de 7 jours, `503` Catalogue
 indisponible. `startsAt` est la valeur à transmettre à la commande.
 
+## Événements de commande
+
+La Livraison reçoit les événements de la Commande sur RabbitMQ (exchange `goodfood.events`,
+file `delivery.order-events`) :
+
+- `order.created` : création de la livraison (`pending_payment`) sur le créneau demandé
+  (`delivery.requestedAt`) ou, sans créneau, au premier créneau disponible. Un créneau
+  incohérent avec les horaires du restaurant est **refusé** : pas de livraison, message dans
+  la file d'erreurs `delivery.order-events.dead-letter` ;
+- `order.status_changed` : `paid` → livraison planifiée (`scheduled`), `cancelled` →
+  livraison annulée.
+
+Les livraisons sont stockées dans la collection `deliveries` (une par commande).
+Contrat détaillé, erreurs et demande faite à la Commande : [docs/EVENTS.md](docs/EVENTS.md).
+
 ## Développement sans Docker pour l'API
 
 ```bash
-docker compose up -d mongo   # la base reste dans Docker
+docker compose up -d mongo rabbitmq   # la base et le bus restent dans Docker
 cargo run                    # lit .env : MONGO_URI=mongodb://localhost:27019/?directConnection=true
 ```
 
 Si MongoDB ne répond pas, le service démarre quand même et `/v1/health` renvoie `503`.
+Si RabbitMQ ne répond pas, le service démarre et réessaie de s'y connecter en tâche de fond.
 
 ### Le Catalogue
 
@@ -161,6 +180,12 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `CATALOGUE_URL`              | `http://localhost:3000` | URL du Catalogue (http uniquement, appel interne)  |
 | `CATALOGUE_URL_FROM_DOCKER`  | `http://host.docker.internal:3000` | URL du Catalogue utilisée par le conteneur `api` |
 | `CATALOGUE_TIMEOUT_MS`       | 3000       | Délai maximal d'un appel au Catalogue                      |
+| `EVENT_BUS_URL`              | `amqp://goodfood:goodfood@localhost:5673/%2f` | URL de RabbitMQ (amqp uniquement, appel interne) |
+| `EVENT_BUS_URL_FROM_DOCKER`  | `amqp://goodfood:goodfood@rabbitmq:5672/%2f` | URL de RabbitMQ utilisée par le conteneur `api` |
+| `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange commun des événements                       |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | goodfood | Compte RabbitMQ de développement                     |
+| `RABBITMQ_EXPOSED_PORT`      | 5673       | Port AMQP de RabbitMQ sur la machine hôte                  |
+| `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 15673 | Interface de gestion de RabbitMQ sur la machine hôte     |
 
 ## Commandes cargo
 
@@ -173,8 +198,10 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `cargo fmt --all --check`                   | Vérifier le formatage sans modifier         |
 | `cargo nextest run`                         | Tests (comme en CI) ; `cargo test` sinon    |
 
-Les tests d'intégration ont besoin de MongoDB : lancer `docker compose up -d mongo` avant
-(ou définir `MONGO_URI` vers une autre base de test).
+Les tests d'intégration ont besoin de MongoDB et de RabbitMQ : lancer
+`docker compose up -d mongo rabbitmq` avant (ou définir `MONGO_URI` et `EVENT_BUS_URL`).
+Chaque test d'événements utilise son propre exchange, sa propre file et sa propre base,
+supprimés à la fin.
 
 ## Image de production
 
@@ -194,7 +221,7 @@ et sur chaque PR vers ces branches :
 | -------- | --------------------------------------------------------------------- |
 | `lint`   | Clippy, tout warning est une erreur                                   |
 | `format` | rustfmt                                                               |
-| `test`   | Tests unitaires et d'intégration, avec une base MongoDB de test       |
+| `test`   | Tests unitaires et d'intégration, avec MongoDB et RabbitMQ de test    |
 | `msrv`   | Compilation avec Rust 1.89, la version minimale déclarée              |
 | `docker` | Build de l'image de production, démarrage de `docker compose`, appel de `/v1/health` sur les deux. **Seulement sur les PR vers `main`** (job long, ~7 min) |
 
@@ -212,10 +239,12 @@ src/                code source Rust
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
   slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
+  deliveries/       livraisons : statuts, planification, document et accès MongoDB
+  events/           événements de commande : format, topologie RabbitMQ, traitement, consommateur
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)
-docs/               documentation projet (architecture, décisions)
+docs/               documentation projet (architecture, événements)
 .github/            pipeline CI
 Dockerfile          images development / production
-docker-compose.yml  environnement de dev (API + MongoDB + Mongo Express)
+docker-compose.yml  environnement de dev (API + MongoDB + Mongo Express + RabbitMQ)
 CLAUDE.md           contexte pour les assistants de code
 ```

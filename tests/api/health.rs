@@ -4,21 +4,38 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 #[tokio::test]
-async fn health_is_ok_when_database_is_up() {
-    let (status, body) = common::get(common::app_with_database().await, "/v1/health").await;
+async fn health_is_ok_when_database_and_event_bus_are_up() {
+    let (status, json) =
+        common::get_json(common::app_with_database(true).await, "/v1/health").await;
 
     assert_eq!(status, StatusCode::OK);
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json, json!({ "status": "ok", "database": "up" }));
+    assert_eq!(
+        json,
+        json!({ "status": "ok", "database": "up", "eventBus": "up" })
+    );
 }
 
 #[tokio::test]
-async fn health_is_degraded_when_database_is_down() {
-    let (status, body) = common::get(common::app_without_database().await, "/v1/health").await;
+async fn health_is_degraded_but_available_when_event_bus_is_down() {
+    let (status, json) =
+        common::get_json(common::app_with_database(false).await, "/v1/health").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json,
+        json!({ "status": "degraded", "database": "up", "eventBus": "down" })
+    );
+}
+
+#[tokio::test]
+async fn health_is_unavailable_when_database_is_down() {
+    let (status, json) = common::get_json(common::app_without_database().await, "/v1/health").await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json, json!({ "status": "degraded", "database": "down" }));
+    assert_eq!(
+        json,
+        json!({ "status": "degraded", "database": "down", "eventBus": "down" })
+    );
 }
 
 #[tokio::test]

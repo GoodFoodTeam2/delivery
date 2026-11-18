@@ -23,6 +23,12 @@ pub const DEFAULT_CATALOGUE_URL: &str = "http://localhost:3000";
 /// Délai maximal d'un appel au Catalogue, en millisecondes.
 pub const DEFAULT_CATALOGUE_TIMEOUT_MS: u64 = 3000;
 
+/// URL de l'Event Bus par défaut : le RabbitMQ lancé par `docker compose`, vu depuis l'hôte.
+pub const DEFAULT_EVENT_BUS_URL: &str = "amqp://goodfood:goodfood@localhost:5673/%2f";
+
+/// Exchange commun des événements (même nom que dans la Commande).
+pub const DEFAULT_EVENT_BUS_EXCHANGE: &str = "goodfood.events";
+
 /// Configuration typée du service.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
@@ -37,6 +43,11 @@ pub struct Config {
     pub catalogue_url: Url,
     /// Délai maximal d'un appel au Catalogue (variable `CATALOGUE_TIMEOUT_MS`).
     pub catalogue_timeout: Duration,
+    /// URL AMQP de RabbitMQ (variable `EVENT_BUS_URL`). Contient un mot de passe :
+    /// ne jamais la journaliser.
+    pub event_bus_url: String,
+    /// Exchange des événements (variable `EVENT_BUS_EXCHANGE`).
+    pub event_bus_exchange: String,
 }
 
 /// Erreur de lecture de la configuration.
@@ -122,12 +133,37 @@ impl Config {
             },
         };
 
+        let event_bus_url =
+            lookup("EVENT_BUS_URL").unwrap_or_else(|| DEFAULT_EVENT_BUS_URL.to_string());
+        let event_bus_url_is_valid =
+            matches!(Url::parse(&event_bus_url), Ok(url) if url.scheme() == "amqp");
+        if !event_bus_url_is_valid {
+            return Err(ConfigError::Invalid {
+                name: "EVENT_BUS_URL",
+                // L'URL peut contenir un mot de passe : elle n'est pas recopiée dans l'erreur.
+                value: "<masqué>".to_string(),
+                reason: "URL amqp:// attendue (appel interne, sans TLS)".to_string(),
+            });
+        }
+
+        let event_bus_exchange =
+            lookup("EVENT_BUS_EXCHANGE").unwrap_or_else(|| DEFAULT_EVENT_BUS_EXCHANGE.to_string());
+        if event_bus_exchange.trim().is_empty() {
+            return Err(ConfigError::Invalid {
+                name: "EVENT_BUS_EXCHANGE",
+                value: event_bus_exchange,
+                reason: "le nom de l'exchange ne peut pas être vide".to_string(),
+            });
+        }
+
         Ok(Self {
             port,
             mongo_uri,
             mongo_db,
             catalogue_url,
             catalogue_timeout: Duration::from_millis(catalogue_timeout_ms),
+            event_bus_url,
+            event_bus_exchange,
         })
     }
 
@@ -137,7 +173,7 @@ impl Config {
     }
 }
 
-/// Masque l'URI MongoDB, qui peut contenir un mot de passe.
+/// Masque les URL de MongoDB et RabbitMQ, qui peuvent contenir un mot de passe.
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
@@ -146,6 +182,8 @@ impl fmt::Debug for Config {
             .field("mongo_db", &self.mongo_db)
             .field("catalogue_url", &self.catalogue_url.as_str())
             .field("catalogue_timeout", &self.catalogue_timeout)
+            .field("event_bus_url", &"<masqué>")
+            .field("event_bus_exchange", &self.event_bus_exchange)
             .finish()
     }
 }
@@ -174,6 +212,50 @@ mod tests {
         assert_eq!(config.mongo_db, DEFAULT_MONGO_DB);
         assert_eq!(config.catalogue_url.as_str(), "http://localhost:3000/");
         assert_eq!(config.catalogue_timeout, Duration::from_millis(3000));
+        assert_eq!(config.event_bus_url, DEFAULT_EVENT_BUS_URL);
+        assert_eq!(config.event_bus_exchange, "goodfood.events");
+    }
+
+    #[test]
+    fn reads_event_bus_settings() {
+        let config = Config::from_lookup(lookup_from(&[
+            ("EVENT_BUS_URL", "amqp://user:pass@rabbitmq:5672/%2f"),
+            ("EVENT_BUS_EXCHANGE", "test.events"),
+        ]))
+        .unwrap();
+        assert_eq!(config.event_bus_url, "amqp://user:pass@rabbitmq:5672/%2f");
+        assert_eq!(config.event_bus_exchange, "test.events");
+    }
+
+    #[test]
+    fn rejects_invalid_event_bus_url_without_leaking_it() {
+        for value in [
+            "pas une url",
+            "amqps://user:secret@rabbitmq:5671",
+            "http://rabbitmq",
+        ] {
+            let err = Config::from_lookup(lookup_from(&[("EVENT_BUS_URL", value)])).unwrap_err();
+            assert!(matches!(
+                err,
+                ConfigError::Invalid {
+                    name: "EVENT_BUS_URL",
+                    ..
+                }
+            ));
+            assert!(!err.to_string().contains("secret"));
+        }
+    }
+
+    #[test]
+    fn rejects_empty_exchange() {
+        let err = Config::from_lookup(lookup_from(&[("EVENT_BUS_EXCHANGE", "")])).unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::Invalid {
+                name: "EVENT_BUS_EXCHANGE",
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -260,6 +342,7 @@ mod tests {
         .unwrap();
         let debug = format!("{config:?}");
         assert!(!debug.contains("secret"));
+        assert!(!debug.contains("goodfood:goodfood"));
         assert!(debug.contains("<masqué>"));
     }
 

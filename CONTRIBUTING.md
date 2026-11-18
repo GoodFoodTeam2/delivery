@@ -61,7 +61,7 @@ Avant d'ouvrir une PR :
 ```bash
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
-docker compose up -d mongo   # base nécessaire aux tests d'intégration
+docker compose up -d mongo rabbitmq   # nécessaires aux tests d'intégration
 cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
 cargo build --release
 ```
