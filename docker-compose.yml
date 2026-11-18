@@ -12,6 +12,8 @@ services:
       MONGO_DB: ${MONGO_DB:-delivery}
       CATALOGUE_URL: ${CATALOGUE_URL_FROM_DOCKER:-http://host.docker.internal:3000}
       CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
+      EVENT_BUS_URL: ${EVENT_BUS_URL_FROM_DOCKER:-amqp://goodfood:goodfood@rabbitmq:5672/%2f}
+      EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'
@@ -19,6 +21,8 @@ services:
       - '${APP_EXPOSED_PORT:-3002}:${PORT:-3002}'
     depends_on:
       mongo:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     develop:
       watch:
@@ -68,5 +72,26 @@ services:
       mongo:
         condition: service_healthy
 
+  # Event Bus (RabbitMQ) : http://localhost:15673 pour l'interface de gestion (goodfood / goodfood).
+  # Ports décalés pour ne pas entrer en conflit avec le RabbitMQ de la Commande (5672, 15672).
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    # Nom d'hôte fixe : RabbitMQ range ses données par nom de nœud.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-goodfood}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-goodfood}
+    ports:
+      - '${RABBITMQ_EXPOSED_PORT:-5673}:5672'
+      - '${RABBITMQ_MANAGEMENT_EXPOSED_PORT:-15673}:15672'
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
 volumes:
   mongo-data:
+  rabbitmq-data:
