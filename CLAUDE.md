@@ -5,9 +5,8 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 ## Projet
 
 Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tokio, MongoDB via
-le driver officiel `mongodb`, événements RabbitMQ). En cours : SCRUM-103 (créneaux de
-livraison disponibles ; création des livraisons à partir des événements de commande à venir).
-Le client AMQP n'est pas encore choisi.
+le driver officiel `mongodb`, événements RabbitMQ via `lapin`). Fait : SCRUM-103 (créneaux de
+livraison, création des livraisons à partir des événements de la Commande).
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -20,8 +19,9 @@ En bref :
   récupérée → en cours de livraison → livrée. Chaque transition vérifie une règle
   (commande disponible ? récupérée ? livrée ?) et produit un événement horodaté.
 - Le service consomme le cycle de vie des commandes publié par le microservice Commande
-  (`GoodFoodTeam2/order`) et publie ses propres changements d'état. Le contrat d'événements
-  n'est pas encore défini : le fixer avec la Commande avant de le coder.
+  (`GoodFoodTeam2/order`) : contrat provisoire dans [docs/EVENTS.md](docs/EVENTS.md), en
+  attendant les conventions communes (SCRUM-110). Toute évolution du contrat se discute avec
+  la Commande et se documente dans ce fichier avant d'être codée.
 - Clients via l'API Gateway (Kong) uniquement ; comptes et rôles gérés par le service Auth.
 
 ## Règles de travail
@@ -37,7 +37,7 @@ En bref :
   ```bash
   cargo clippy --all-targets -- -D warnings
   cargo fmt --all --check
-  docker compose up -d mongo   # base nécessaire aux tests d'intégration
+  docker compose up -d mongo rabbitmq   # nécessaires aux tests d'intégration
   cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
   cargo build --release
   ```
@@ -92,9 +92,11 @@ En bref :
 - Consommation d'événements idempotente (un même message peut arriver deux fois).
 - Tests unitaires dans un module `#[cfg(test)] mod tests` du fichier testé ; tests
   d'intégration dans `tests/api/` : un seul binaire (`main.rs`), un module par domaine,
-  outils partagés dans `common.rs` (`app_with_database()`, `app_without_database()`, `get()`).
+  outils partagés dans `common.rs` (`app_with_database()`, `app_with_catalogue()`,
+  `spawn_catalogue()`, `get_json()`…).
 - Ajouter une dépendance seulement quand elle sert, et en discuter si elle structure le
-  projet (client AMQP).
+  projet. Appels internes sans TLS (`reqwest` et `lapin` compilés sans TLS) : pas de
+  dépendance C (OpenSSL, aws-lc) à compiler.
 - Structure : `src/lib.rs` construit le routeur (`app(AppState)`, routes sous `/v1`),
   `src/main.rs` ne fait que le démarrage (.env, logs, configuration, base, arrêt propre).
   Chaque module de domaine expose une fonction `router() -> Router<AppState>` fusionnée dans
@@ -132,11 +134,28 @@ En bref :
 - Garder l'historique horodaté des changements d'état : il alimente la frise de suivi client.
 - API REST versionnée (`/v1/...`), exposée uniquement via Kong.
 
+## Événements (RabbitMQ)
+
+- Un consommateur en tâche de fond (`src/events/consumer.rs`) se reconnecte seul ; il
+  n'acquitte un message qu'une fois traité. Le traitement (`src/events/handler.rs`) renvoie
+  un `Outcome` : `Ack`, `Reject` (file d'erreurs, avec log `ERROR`) ou `Requeue`.
+- Traitements **idempotents** (livraison « au moins une fois ») : index unique sur
+  `orderId`, mises à jour conditionnelles sur le statut courant, transitions en fonctions
+  pures (`src/deliveries/status.rs`).
+- Dépendance indisponible (MongoDB, Catalogue) : nouvel essai sur place, jamais de refus.
+  Donnée invalide (message illisible, créneau incohérent) : refus vers la file d'erreurs.
+- Remises en file limitées par le consommateur (`MAX_REQUEUES`, en-tête `x-acquired-count`) :
+  depuis RabbitMQ 4, `x-delivery-limit` ne compte pas les `nack` avec remise en file.
+- Tests de bout en bout dans `tests/api/events.rs` : exchange, file et base propres à chaque
+  test (`TestBus`), supprimés à la fin.
+
 ## Environnement
 
-- `docker compose watch` lance l'API (`api`), MongoDB (`mongo`, replica set `rs0`) et
-  Mongo Express (`mongo-express`).
+- `docker compose watch` lance l'API (`api`), MongoDB (`mongo`, replica set `rs0`),
+  Mongo Express (`mongo-express`) et RabbitMQ (`rabbitmq`).
 - Depuis le conteneur, la base est joignable sur `mongo:27017` ; depuis l'hôte, sur
   `localhost:27019` (`directConnection=true`). API sur `localhost:3002`, Mongo Express sur
-  `localhost:8083`.
+  `localhost:8083`, RabbitMQ sur `rabbitmq:5672` / `localhost:5673` (gestion : `localhost:15673`).
+- Le Catalogue (horaires des restaurants) se lance depuis son dépôt ; la Livraison le joint
+  sur `localhost:3000`, ou `host.docker.internal:3000` depuis Docker.
 - Image de production : cible `production` du `Dockerfile` (distroless, sans shell, non root).

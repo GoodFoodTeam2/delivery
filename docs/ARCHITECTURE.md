@@ -104,17 +104,25 @@ les horaires dans le Catalogue (`GET /v1/restaurants/{id}` : `timezone`, `openin
 | Changement d'heure | heure locale inexistante ignorée ; heure ambiguë : première occurrence |
 
 Sans heure choisie, la livraison est planifiée au premier créneau valide (« dès que
-possible »). La vérification à réception de l'événement de commande (seconde partie de
-SCRUM-103) applique les mêmes règles, par rapport à l'heure de validation de la commande.
+possible »). À réception de l'événement de commande, la Livraison vérifie le créneau avec les
+mêmes règles, par rapport à l'heure de validation de la commande (`submittedAt`) et avec
+5 minutes de tolérance sur le délai minimum. Un créneau incohérent est refusé : pas de
+livraison, message dans la file d'erreurs.
 
 ## Données reçues de la Commande
 
-D'après le schéma de la base Commande (`orders`), les informations utiles à la livraison sont :
-`id`, `orderNumber`, `restaurantId`, `customerId`, `status`, `shippingAddress`,
-`shippingTotal` (frais de livraison, en centimes), `customerSnapshot`, `submittedAt`.
+La Commande publie `order.created` (adresse, contact, frais de livraison, créneau demandé) et
+`order.status_changed` sur l'exchange `goodfood.events`. La Livraison en copie les données
+utiles dans sa collection `deliveries` (historique figé). Contrat, traitement des erreurs et
+demande faite à la Commande (`delivery.requestedAt`) : [EVENTS.md](EVENTS.md).
 
-Le contrat des événements (noms, contenu) n'est pas encore défini : le dépôt `order` n'en est
-qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de part et d'autre.
+| Statut de livraison | Signification |
+| ------------------- | ------------- |
+| `pending_payment` | commande validée, paiement pas encore accepté |
+| `scheduled` | commande payée : livraison planifiée sur le créneau retenu |
+| `cancelled` | commande annulée |
+
+Les états de la tournée (en préparation, en cours, livrée, échec) arrivent avec SCRUM-104.
 
 ## Exigences non fonctionnelles qui concernent la Livraison
 
@@ -149,10 +157,12 @@ qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de par
 | Client HTTP | `reqwest` (sans TLS)         | Appels internes au Catalogue en http ; délai maximal configurable |
 | Dates et fuseaux | `chrono` + `chrono-tz`   | Base des fuseaux IANA intégrée au binaire (pas de dépendance à l'image) |
 | Erreurs d'API | `{statusCode, message, error}` | Même format que les services NestJS, pour les fronts |
+| Client AMQP | `lapin` 4 (Tokio, sans TLS) | Client RabbitMQ le plus utilisé en Rust ; bus interne au SI |
+| Files RabbitMQ | file quorum `delivery.order-events` + file d'erreurs | Messages durables et répliqués ; aucun message refusé n'est perdu (ENF-01, ENF-11) |
+| Création des livraisons | à `order.created` (`pending_payment`), planifiée à `paid` | L'adresse n'est publiée qu'à la création de la commande ; une commande impayée ne part pas en livraison |
 | Image de prod | Dockerfile multi-stage, image distroless non root | Image minimale, sans shell (ENF-05) |
 
 Risque relevé par la matrice : l'expérience de l'équipe en Rust est limitée. Le code doit
 rester simple et lisible plutôt qu'astucieux.
 
-Reste à choisir : le client AMQP (avec la première fonctionnalité qui échange des
-événements avec la Commande).
+Le contrat des événements échangés avec la Commande est décrit dans [EVENTS.md](EVENTS.md).
