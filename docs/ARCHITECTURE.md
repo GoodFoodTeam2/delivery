@@ -117,7 +117,7 @@ qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de par
 | Base        | NoSQL (MongoDB)             | Dossier d'architecture : données évolutives, même choix que la Commande |
 | Échanges    | REST + RabbitMQ (AMQP)      | Schéma d'architecture du SI                               |
 | API         | REST versionnée (`/v1`)     | Contrats stables pour les fronts et Kong (ENF-08)         |
-| CI          | GitHub Actions : Clippy, fmt, tests avec MongoDB, MSRV, images Docker | SCRUM-62 « Création de la CI/CD Rust » |
+| CI          | GitHub Actions : Clippy, fmt, tests avec MongoDB, MSRV ; images Docker sur les PR vers `main` | SCRUM-62 « Création de la CI/CD Rust » |
 | Framework HTTP | Axum (sur Tokio)         | Le plus répandu en Rust ; routes = simples fonctions, sans macros ; même runtime Tokio que le driver `mongodb` et le client `lapin` |
 | Driver MongoDB | `mongodb` (officiel)     | Maintenu par MongoDB, asynchrone sur Tokio                |
 | Replica set | Un nœud en dev (`rs0`)      | Transactions multi-documents et change streams (suivi en temps réel) ; même fonctionnement que la Commande |

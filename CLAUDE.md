@@ -42,8 +42,10 @@ En bref :
   cargo build --release
   ```
 
-  La CI vérifie aussi la compilation avec Rust 1.89 (`rust-version`) et le build des images
-  Docker : ne pas utiliser de fonctionnalité plus récente sans relever `rust-version`.
+  La CI vérifie aussi la compilation avec Rust 1.89 (`rust-version`) : ne pas utiliser de
+  fonctionnalité plus récente sans relever `rust-version`. Les images Docker ne sont testées
+  en CI que sur les PR vers `main` : après une modification du `Dockerfile` ou de
+  `docker-compose.yml`, les tester en local (`docker compose up --build`).
 
 ## Méthodologie
 

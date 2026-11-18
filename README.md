@@ -153,7 +153,7 @@ et sur chaque PR vers ces branches :
 | `format` | rustfmt                                                               |
 | `test`   | Tests unitaires et d'intégration, avec une base MongoDB de test       |
 | `msrv`   | Compilation avec Rust 1.89, la version minimale déclarée              |
-| `docker` | Build de l'image de production, démarrage de `docker compose`, appel de `/v1/health` sur les deux |
+| `docker` | Build de l'image de production, démarrage de `docker compose`, appel de `/v1/health` sur les deux. **Seulement sur les PR vers `main`** (job long, ~7 min) |
 
 ## Organisation du dépôt
 

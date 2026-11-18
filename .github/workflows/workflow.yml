@@ -91,8 +91,10 @@ jobs:
       - name: Check build
         run: cargo check --locked --all-targets
 
-  # Construit les images et vérifie qu'elles démarrent et répondent
+  # Construit les images et vérifie qu'elles démarrent et répondent.
+  # Job long (~7 min) : lancé seulement sur les PR vers main (préparation d'une version).
   docker:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code

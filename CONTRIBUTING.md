@@ -70,6 +70,8 @@ cargo build --release
 `cargo install cargo-nextest --locked`.
 
 La CI GitHub Actions (`.github/workflows/workflow.yml`) rejoue Clippy, le formatage et les
-tests (avec une base MongoDB), vérifie la compilation avec Rust 1.89 et construit les images
-Docker, sur chaque push vers `develop` ou `main` et sur chaque PR vers ces branches.
+tests (avec une base MongoDB) et vérifie la compilation avec Rust 1.89, sur chaque push vers
+`develop` ou `main` et sur chaque PR vers ces branches. Les images Docker ne sont construites
+et testées que sur les PR vers `main` (job long) : après une modification du `Dockerfile` ou
+de `docker-compose.yml`, les tester en local avec `docker compose up --build`.
 Une PR doit décrire **quoi** et **pourquoi**, et indiquer comment la tester.
