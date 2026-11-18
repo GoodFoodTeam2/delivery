@@ -61,7 +61,8 @@ Avant d'ouvrir une PR :
 ```bash
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
-cargo nextest run        # ou cargo test si cargo-nextest n'est pas installé
+docker compose up -d mongo   # base nécessaire aux tests d'intégration
+cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
 cargo build --release
 ```
 
@@ -69,5 +70,6 @@ cargo build --release
 `cargo install cargo-nextest --locked`.
 
 La CI GitHub Actions (`.github/workflows/workflow.yml`) rejoue Clippy, le formatage et les
-tests sur chaque push vers `develop` ou `main` et sur chaque PR vers ces branches.
+tests (avec une base MongoDB), vérifie la compilation avec Rust 1.89 et construit les images
+Docker, sur chaque push vers `develop` ou `main` et sur chaque PR vers ces branches.
 Une PR doit décrire **quoi** et **pourquoi**, et indiquer comment la tester.
