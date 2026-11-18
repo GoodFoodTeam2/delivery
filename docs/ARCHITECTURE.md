@@ -1,0 +1,125 @@
+# Architecture — Microservice Livraison
+
+Synthèse du dossier d'architecture GoodFood (cahier des charges, Event Storming, matrices de
+choix, maquettes) appliquée au microservice Livraison.
+
+## Contexte du projet
+
+GoodFood est une franchise de restauration (150 restaurants en France, Belgique,
+Luxembourg ; plus de 80 % du CA en ligne ; environ 1 million de repas livrés en 2023).
+L'application de commande actuelle (ASP.NET/C#, 2005) est remplacée par une
+**architecture microservices**, avec une application web, une application d'administration
+web et une application mobile React Native.
+
+Objectifs du Product Goal qui concernent la livraison :
+
+- réduire de 50 % les réclamations liées à la commande, au paiement ou à la livraison ;
+- réduire de 30 % le temps de traitement d'une commande par les restaurants
+  (préparation et départ en livraison) ;
+- disponibilité ≥ 99,9 % sur les plages d'ouverture.
+
+## Place de la Livraison dans le SI
+
+```
+ Web / Admin web / Mobile (React Native)
+                │ HTTP
+                ▼
+        API Gateway (Kong)
+                │
+   ┌────────────┼──────────────┬──────────────┬───────────────┐
+   ▼            ▼              ▼              ▼               ▼
+ Auth /      Catalogue      Commande       LIVRAISON      Reporting
+ Users (C#)  (NestJS)       (NestJS)       (Rust)         Data (C#)
+ SQL         SQL            NoSQL          NoSQL          NoSQL
+   └────────────┴──────── Event Bus (RabbitMQ / AMQP) ────────┘
+```
+
+Principes qui s'appliquent à la Livraison :
+
+- **Base de données dédiée** (NoSQL, MongoDB comme la Commande) : aucun autre service n'y
+  accède directement.
+- **Exposition via Kong uniquement** : l'API n'est pas appelée directement par les clients.
+- **REST** pour les échanges synchrones (consultation, prise en charge, suivi).
+- **Événements RabbitMQ** : le dossier cite explicitement « la mise à jour de la livraison
+  après une commande » comme traitement asynchrone. La Livraison consomme le cycle de vie
+  des commandes publié par la Commande et publie ses propres changements d'état
+  (pour la Commande, le suivi client et le Reporting).
+- **Authentification déléguée** : comptes et rôles gérés par le service Auth
+  (client, franchisé, administrateur ; le livreur est un profil à ajouter côté Auth).
+
+## Acteurs et parcours
+
+### Livreur (application mobile, « côté livreur »)
+
+Preuve de concept : consulter les commandes passées, réserver une commande, livrer une commande.
+
+Flux de l'Event Storming :
+
+| Action                   | Règle à vérifier          | Événement                       |
+| ------------------------ | ------------------------- | ------------------------------- |
+| Consulte la liste des commandes | —                  | —                               |
+| Sélectionne une commande | Commande disponible ?     | Commande sélectionnée           |
+| Récupère la commande     | Commande récupérée ?      | Commande récupérée              |
+| Part en livraison        | Livreur sur la route ?    | Commande en cours de livraison  |
+| Livre la commande        | Commande livrée ?         | Commande livrée                 |
+
+### Cuisinier / restaurant (franchisé)
+
+Le restaurant accepte ou refuse la commande (« Commande refusée »), la prépare
+(« Commande en préparation ») puis la déclare prête (« Commande prête »). Une commande
+n'est récupérable par un livreur qu'une fois prête.
+
+### Client (web et mobile)
+
+- Choisit l'heure de livraison souhaitée au moment de valider son panier (côté Commande).
+- Suit sa commande (maquette `07-Suivie`) : carte en temps réel, nom et contact du livreur,
+  heure d'arrivée estimée, frise de statuts « Commande confirmée → Préparation en cours →
+  En cours de livraison → Livré » avec l'heure de chaque étape, frais de livraison.
+
+## Périmètre fonctionnel
+
+Exigences fonctionnelles « Organisation des livraisons » :
+
+- indication de l'heure souhaitée pour la livraison ;
+- suivi de l'état de la livraison pour le client ;
+- gestion logistique côté franchisé.
+
+Hors périmètre : panier, paiement et calcul des totaux (Commande), carte et prix
+(Catalogue), comptes (Auth), statistiques (Reporting, qui consomme nos événements).
+
+## Données reçues de la Commande
+
+D'après le schéma de la base Commande (`orders`), les informations utiles à la livraison sont :
+`id`, `orderNumber`, `restaurantId`, `customerId`, `status`, `shippingAddress`,
+`shippingTotal` (frais de livraison, en centimes), `customerSnapshot`, `submittedAt`.
+
+Le contrat des événements (noms, contenu) n'est pas encore défini : le dépôt `order` n'en est
+qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de part et d'autre.
+
+## Exigences non fonctionnelles qui concernent la Livraison
+
+| ENF    | Exigence                          | Impact pour ce service                                        |
+| ------ | --------------------------------- | ------------------------------------------------------------- |
+| ENF-01 | Haute disponibilité               | Service sans état, réplicable ; consommation d'événements idempotente |
+| ENF-03 | Temps de réponse maîtrisé         | Suivi et position du livreur servis vite, y compris aux heures de repas |
+| ENF-04 | Scalabilité horizontale           | Aucun état en mémoire, configuration par variables d'environnement |
+| ENF-05 | Sécurisation des données          | Adresses et positions = données personnelles (RGPD) : accès restreint, pas dans les logs |
+| ENF-06 | Authentifications / autorisations | Un client ne suit que ses commandes ; un livreur ne voit que les commandes disponibles ou les siennes ; un franchisé que celles de son restaurant |
+| ENF-07 | Maintenabilité du code            | Code lisible, documenté, testé ; Clippy, fmt et tests en CI   |
+| ENF-11 | Supervision et traçabilité        | Logs structurés, historique horodaté des changements d'état   |
+| ENF-12 | Conformité et RSE                 | Engagement développement durable (logistique de livraison)    |
+
+## Décisions techniques
+
+| Sujet       | Décision                    | Raison                                                    |
+| ----------- | --------------------------- | --------------------------------------------------------- |
+| Langage     | Rust (édition 2024)         | Matrice de choix (SCRUM-47) : Rust 268, Go 260, Java 250 ; meilleures notes en performance, scalabilité et coût, adapté au temps réel (suivi, trajets) |
+| Base        | NoSQL (MongoDB)             | Dossier d'architecture : données évolutives, même choix que la Commande |
+| Échanges    | REST + RabbitMQ (AMQP)      | Schéma d'architecture du SI                               |
+| API         | REST versionnée (`/v1`)     | Contrats stables pour les fronts et Kong (ENF-08)         |
+| CI          | GitHub Actions : Clippy, fmt, nextest | SCRUM-62 « Création de la CI/CD Rust »          |
+
+Risque relevé par la matrice : l'expérience de l'équipe en Rust est limitée. Le code doit
+rester simple et lisible plutôt qu'astucieux.
+
+Restent à choisir : framework HTTP, driver MongoDB, client AMQP, conteneurisation.

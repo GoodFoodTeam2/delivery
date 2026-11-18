@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+Contexte pour les assistants de code travaillant sur ce dépôt.
+
+## Projet
+
+Microservice **Livraison** de GoodFood (Rust, édition 2024, base NoSQL MongoDB, événements
+RabbitMQ). Le dépôt n'en est qu'au squelette : aucun framework ni aucune dépendance n'est
+encore choisi.
+Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+En bref :
+
+- Acteurs : le **livreur** (application mobile : liste des commandes disponibles, réservation,
+  récupération, livraison), le **restaurant** (commande acceptée, en préparation, prête) et le
+  **client** (heure souhaitée, suivi en temps réel avec position du livreur et heure estimée).
+- Cycle d'une livraison (Event Storming) : commande prête → sélectionnée par un livreur →
+  récupérée → en cours de livraison → livrée. Chaque transition vérifie une règle
+  (commande disponible ? récupérée ? livrée ?) et produit un événement horodaté.
+- Le service consomme le cycle de vie des commandes publié par le microservice Commande
+  (`GoodFoodTeam2/order`) et publie ses propres changements d'état. Le contrat d'événements
+  n'est pas encore défini : le fixer avec la Commande avant de le coder.
+- Clients via l'API Gateway (Kong) uniquement ; comptes et rôles gérés par le service Auth.
+
+## Règles de travail
+
+- Gitflow : partir de `develop`, créer `feature/<sujet>`, ouvrir une PR vers `develop`.
+  Ne jamais commiter directement sur `main` ou `develop`. `release/*` et `hotfix/*` suivent
+  le même modèle que les autres dépôts (fusion dans `main` et `develop`).
+- Commits au format Conventional Commits, en français
+  (ex. `feat(suivi): exposer l'état d'une livraison`).
+- Documentation et messages en français ; code (identifiants) en anglais.
+- Avant de proposer une PR, lancer les mêmes vérifications que la CI
+  (`.github/workflows/workflow.yml`) :
+
+  ```bash
+  cargo clippy --all-targets -- -D warnings
+  cargo fmt --all --check
+  cargo nextest run        # ou cargo test si cargo-nextest n'est pas installé
+  cargo build --release
+  ```
+
+## Méthodologie
+
+- **Toute fonctionnalité arrive avec ses tests**, dans le même commit ou la même PR :
+  tests unitaires de la logique métier (règles et transitions d'état, cas d'erreur compris)
+  et test d'intégration pour chaque route ou consommateur d'événement ajouté.
+  Tout correctif de bug commence par un test qui reproduit le bug.
+- **Une fonctionnalité n'est jamais présentée comme terminée tant que les tests ne passent
+  pas.** Lancer réellement les vérifications de la section précédente et en lire le résultat ;
+  ne pas affirmer qu'elles passent sans les avoir exécutées. Si un test échoue ou ne peut
+  pas être lancé, le dire explicitement avec la sortie, sans contourner le problème.
+- Ne jamais désactiver, ignorer (`#[ignore]`), affaiblir ou supprimer un test, ni ajouter un
+  `#[allow(...)]` Clippy, pour faire passer la CI. Corriger le code, ou signaler le problème.
+- Définition de « terminé » : code écrit, tests ajoutés et verts, Clippy et fmt sans erreur,
+  build OK, documentation mise à jour (`README.md`, `docs/ARCHITECTURE.md`, doc des fonctions
+  publiques avec `///`) si le comportement ou le contrat change.
+- Avancer par petites étapes : une branche = un sujet, des commits qui compilent et passent
+  les tests chacun. Une story estimée à 8 points ou plus est redécoupée (règle de l'équipe).
+- Lire le code existant avant de modifier, et suivre ses conventions plutôt que d'en
+  introduire de nouvelles. Ne pas élargir le périmètre d'une tâche sans le signaler.
+- Avant de coder un échange avec un autre service (route consommée, événement), vérifier
+  le contrat convenu ; s'il n'existe pas, le proposer et le documenter plutôt que de l'inventer.
+- En cas de doute sur une règle métier, poser la question plutôt que de supposer.
+
+## Conventions de code
+
+- Un module par domaine métier (`src/deliveries/`, `src/tracking/`...), qui sépare les
+  routes HTTP, la logique métier et l'accès aux données.
+- Aucun warning Clippy accepté. Pas de `unwrap()` / `expect()` hors des tests et du
+  démarrage : propager les erreurs avec `Result` et `?`, avec un type d'erreur par module.
+- Pas de `unsafe`.
+- Valider les entrées à la désérialisation (types dédiés plutôt que `String` brutes) ;
+  ne jamais faire confiance au client.
+- Configuration uniquement par variables d'environnement, lues une seule fois au démarrage
+  dans une structure typée. Aucun secret dans le code ni dans le dépôt.
+- Le service ne garde aucun état en mémoire entre deux requêtes (scalabilité horizontale) :
+  l'état partagé vit en base.
+- Logs structurés (supervision et traçabilité, ENF-11), sans données personnelles en clair :
+  ni adresse, ni position du livreur, ni coordonnées du client.
+- Rust a été retenu pour ses performances, mais l'équipe débute avec ce langage : préférer
+  du code simple et lisible aux génériques, macros ou abstractions astucieuses.
+- Autorisations par rôle : un client ne voit que ses livraisons, un livreur les commandes
+  disponibles et les siennes, un franchisé celles de son restaurant.
+- Consommation d'événements idempotente (un même message peut arriver deux fois).
+- Tests unitaires dans un module `#[cfg(test)] mod tests` du fichier testé ; tests
+  d'intégration dans `tests/`.
+- Ajouter une dépendance seulement quand elle sert, et en discuter si elle structure le
+  projet (framework HTTP, driver MongoDB, client AMQP).
+
+## Données
+
+- Base dédiée au service : aucun autre service n'y accède directement.
+- Identifiants en UUID v7 générés par l'application, comme dans les autres services.
+- Champs en `camelCase` en base (`#[serde(rename_all = "camelCase")]`), horodatages
+  `createdAt` / `updatedAt`.
+- Montants en centimes (entiers), comme dans le Catalogue et la Commande
+  (ex. frais de livraison = `shippingTotal` de la commande).
+- Données d'autres services (commande, client, restaurant) : références externes par
+  identifiant (`orderId`, `restaurantId`, `customerId`), plus une copie des informations
+  nécessaires à la livraison (`orderNumber`, adresse de livraison, heure souhaitée).
+- Garder l'historique horodaté des changements d'état : il alimente la frise de suivi client.
+- API REST versionnée (`/v1/...`), exposée uniquement via Kong.
