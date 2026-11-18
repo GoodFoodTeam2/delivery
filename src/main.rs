@@ -1,6 +1,9 @@
 use delivery::catalogue::CatalogueClient;
 use delivery::clock::Clock;
 use delivery::config::Config;
+use delivery::events::consumer::{EventBusStatus, OrderEventsConsumer};
+use delivery::events::handler::{OrderEventHandler, RetryDelays};
+use delivery::events::topology::{ORDER_EVENTS_QUEUE, Topology};
 use delivery::{AppState, database};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -43,10 +46,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let catalogue = CatalogueClient::new(config.catalogue_url.clone(), config.catalogue_timeout)?;
 
+    // Réception des événements de commande en tâche de fond (reconnexion automatique).
+    let event_bus = EventBusStatus::default();
+    let consumer = OrderEventsConsumer::new(
+        config.event_bus_url.clone(),
+        Topology::new(config.event_bus_exchange.clone(), ORDER_EVENTS_QUEUE),
+        OrderEventHandler::new(db.clone(), catalogue.clone(), RetryDelays::default()),
+        event_bus.clone(),
+    );
+    let consumer_task = tokio::spawn(consumer.run());
+
     let state = AppState {
         db,
         catalogue,
         clock: Clock::System,
+        event_bus,
     };
 
     let addr = config.socket_addr();
@@ -57,6 +71,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
+    // Un message en cours de traitement n'est pas acquitté : RabbitMQ le relivrera.
+    consumer_task.abort();
     tracing::info!("service Livraison arrêté");
     Ok(())
 }
