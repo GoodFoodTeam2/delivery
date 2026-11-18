@@ -24,9 +24,8 @@ En bref :
 
 ## Règles de travail
 
-- Gitflow : partir de `develop`, créer `feature/<sujet>`, ouvrir une PR vers `develop`.
-  Ne jamais commiter directement sur `main` ou `develop`. `release/*` et `hotfix/*` suivent
-  le même modèle que les autres dépôts (fusion dans `main` et `develop`).
+- Gitflow strict (voir [CONTRIBUTING.md](CONTRIBUTING.md)) : partir de `develop`,
+  créer `feature/<sujet>`, ouvrir une PR vers `develop`. Ne jamais commiter sur `main` ou `develop`.
 - Commits au format Conventional Commits, en français
   (ex. `feat(suivi): exposer l'état d'une livraison`).
 - Documentation et messages en français ; code (identifiants) en anglais.
