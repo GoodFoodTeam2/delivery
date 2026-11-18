@@ -4,6 +4,9 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::ParseIntError;
+use std::time::Duration;
+
+use reqwest::Url;
 
 /// Port d'écoute par défaut. 3000 et 3001 sont pris par le Catalogue et la Commande.
 pub const DEFAULT_PORT: u16 = 3002;
@@ -13,6 +16,12 @@ pub const DEFAULT_MONGO_URI: &str = "mongodb://localhost:27019/?directConnection
 
 /// Nom de la base par défaut.
 pub const DEFAULT_MONGO_DB: &str = "delivery";
+
+/// URL du Catalogue par défaut : le service lancé par son `docker compose`, vu depuis l'hôte.
+pub const DEFAULT_CATALOGUE_URL: &str = "http://localhost:3000";
+
+/// Délai maximal d'un appel au Catalogue, en millisecondes.
+pub const DEFAULT_CATALOGUE_TIMEOUT_MS: u64 = 3000;
 
 /// Configuration typée du service.
 #[derive(Clone, PartialEq, Eq)]
@@ -24,6 +33,10 @@ pub struct Config {
     pub mongo_uri: String,
     /// Nom de la base MongoDB (variable `MONGO_DB`).
     pub mongo_db: String,
+    /// URL de base du Catalogue (variable `CATALOGUE_URL`).
+    pub catalogue_url: Url,
+    /// Délai maximal d'un appel au Catalogue (variable `CATALOGUE_TIMEOUT_MS`).
+    pub catalogue_timeout: Duration,
 }
 
 /// Erreur de lecture de la configuration.
@@ -68,10 +81,53 @@ impl Config {
             });
         }
 
+        let catalogue_url_value =
+            lookup("CATALOGUE_URL").unwrap_or_else(|| DEFAULT_CATALOGUE_URL.to_string());
+        let catalogue_url = match Url::parse(&catalogue_url_value) {
+            Ok(url) if url.scheme() == "http" => url,
+            Ok(_) => {
+                return Err(ConfigError::Invalid {
+                    name: "CATALOGUE_URL",
+                    value: catalogue_url_value,
+                    reason: "seul http:// est pris en charge (appel interne au SI)".to_string(),
+                });
+            }
+            Err(err) => {
+                return Err(ConfigError::Invalid {
+                    name: "CATALOGUE_URL",
+                    value: catalogue_url_value,
+                    reason: err.to_string(),
+                });
+            }
+        };
+
+        let catalogue_timeout_ms = match lookup("CATALOGUE_TIMEOUT_MS") {
+            None => DEFAULT_CATALOGUE_TIMEOUT_MS,
+            Some(value) => match value.parse::<u64>() {
+                Ok(ms) if ms > 0 => ms,
+                Ok(_) => {
+                    return Err(ConfigError::Invalid {
+                        name: "CATALOGUE_TIMEOUT_MS",
+                        value,
+                        reason: "le délai doit être supérieur à 0".to_string(),
+                    });
+                }
+                Err(err) => {
+                    return Err(ConfigError::Invalid {
+                        name: "CATALOGUE_TIMEOUT_MS",
+                        value,
+                        reason: err.to_string(),
+                    });
+                }
+            },
+        };
+
         Ok(Self {
             port,
             mongo_uri,
             mongo_db,
+            catalogue_url,
+            catalogue_timeout: Duration::from_millis(catalogue_timeout_ms),
         })
     }
 
@@ -88,6 +144,8 @@ impl fmt::Debug for Config {
             .field("port", &self.port)
             .field("mongo_uri", &"<masqué>")
             .field("mongo_db", &self.mongo_db)
+            .field("catalogue_url", &self.catalogue_url.as_str())
+            .field("catalogue_timeout", &self.catalogue_timeout)
             .finish()
     }
 }
@@ -114,6 +172,8 @@ mod tests {
         assert_eq!(config.port, DEFAULT_PORT);
         assert_eq!(config.mongo_uri, DEFAULT_MONGO_URI);
         assert_eq!(config.mongo_db, DEFAULT_MONGO_DB);
+        assert_eq!(config.catalogue_url.as_str(), "http://localhost:3000/");
+        assert_eq!(config.catalogue_timeout, Duration::from_millis(3000));
     }
 
     #[test]
@@ -122,11 +182,47 @@ mod tests {
             ("PORT", "8080"),
             ("MONGO_URI", "mongodb://mongo:27017/?replicaSet=rs0"),
             ("MONGO_DB", "delivery_test"),
+            ("CATALOGUE_URL", "http://host.docker.internal:3000"),
+            ("CATALOGUE_TIMEOUT_MS", "500"),
         ]))
         .unwrap();
         assert_eq!(config.port, 8080);
         assert_eq!(config.mongo_uri, "mongodb://mongo:27017/?replicaSet=rs0");
         assert_eq!(config.mongo_db, "delivery_test");
+        assert_eq!(
+            config.catalogue_url.as_str(),
+            "http://host.docker.internal:3000/"
+        );
+        assert_eq!(config.catalogue_timeout, Duration::from_millis(500));
+    }
+
+    #[test]
+    fn rejects_invalid_catalogue_url() {
+        for value in ["pas une url", "https://catalogue:3000"] {
+            let err = Config::from_lookup(lookup_from(&[("CATALOGUE_URL", value)])).unwrap_err();
+            assert!(matches!(
+                err,
+                ConfigError::Invalid {
+                    name: "CATALOGUE_URL",
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_catalogue_timeout() {
+        for value in ["0", "-1", "abc"] {
+            let err =
+                Config::from_lookup(lookup_from(&[("CATALOGUE_TIMEOUT_MS", value)])).unwrap_err();
+            assert!(matches!(
+                err,
+                ConfigError::Invalid {
+                    name: "CATALOGUE_TIMEOUT_MS",
+                    ..
+                }
+            ));
+        }
     }
 
     #[test]

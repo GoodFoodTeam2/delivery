@@ -5,7 +5,7 @@
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::health;
+use crate::{health, slots};
 
 /// Chemin de l'interface Swagger UI.
 pub const DOCS_PATH: &str = "/docs";
@@ -19,7 +19,7 @@ pub const SPEC_PATH: &str = "/docs-json";
         description = "Prise en charge des commandes par les livreurs, suivi de livraison pour \
                        les clients et logistique côté franchisé."
     ),
-    paths(health::health)
+    paths(health::health, slots::routes::delivery_slots)
 )]
 pub struct ApiDoc;
 

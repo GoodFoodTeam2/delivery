@@ -10,6 +10,11 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       MONGO_DB: ${MONGO_DB:-delivery}
+      CATALOGUE_URL: ${CATALOGUE_URL_FROM_DOCKER:-http://host.docker.internal:3000}
+      CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
+    # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     ports:
       - '${APP_EXPOSED_PORT:-3002}:${PORT:-3002}'
     depends_on:

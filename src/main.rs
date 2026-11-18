@@ -1,3 +1,5 @@
+use delivery::catalogue::CatalogueClient;
+use delivery::clock::Clock;
 use delivery::config::Config;
 use delivery::{AppState, database};
 use tokio::net::TcpListener;
@@ -39,11 +41,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Err(err) => tracing::warn!(error = %err, "MongoDB injoignable au démarrage"),
     }
 
+    let catalogue = CatalogueClient::new(config.catalogue_url.clone(), config.catalogue_timeout)?;
+
+    let state = AppState {
+        db,
+        catalogue,
+        clock: Clock::System,
+    };
+
     let addr = config.socket_addr();
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "service Livraison démarré");
 
-    axum::serve(listener, delivery::app(AppState { db }))
+    axum::serve(listener, delivery::app(state))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
