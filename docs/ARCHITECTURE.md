@@ -87,6 +87,26 @@ Exigences fonctionnelles « Organisation des livraisons » :
 Hors périmètre : panier, paiement et calcul des totaux (Commande), carte et prix
 (Catalogue), comptes (Auth), statistiques (Reporting, qui consomme nos événements).
 
+## Créneaux de livraison (SCRUM-103)
+
+Le client choisit son heure de livraison dans le tunnel de commande (SCRUM-114) parmi les
+créneaux renvoyés par `GET /v1/restaurants/{restaurantId}/delivery-slots`. La Livraison lit
+les horaires dans le Catalogue (`GET /v1/restaurants/{id}` : `timezone`, `openingHours`,
+`preparationMinutes`) à chaque appel : elle n'en garde pas de copie.
+
+| Règle | Valeur |
+| ----- | ------ |
+| Pas et durée d'un créneau | 15 minutes, aligné sur :00, :15, :30, :45 en heure locale |
+| Premier créneau d'un service | ouverture + temps de préparation, arrondi au quart d'heure suivant |
+| Dernier créneau d'un service | heure de fermeture (le repas est préparé pendant l'ouverture) |
+| Au plus tôt | maintenant + temps de préparation + 15 minutes de trajet |
+| Horizon | aujourd'hui + 6 jours (7 jours), dans le fuseau du restaurant |
+| Changement d'heure | heure locale inexistante ignorée ; heure ambiguë : première occurrence |
+
+Sans heure choisie, la livraison est planifiée au premier créneau valide (« dès que
+possible »). La vérification à réception de l'événement de commande (seconde partie de
+SCRUM-103) applique les mêmes règles, par rapport à l'heure de validation de la commande.
+
 ## Données reçues de la Commande
 
 D'après le schéma de la base Commande (`orders`), les informations utiles à la livraison sont :
@@ -126,6 +146,9 @@ qu'au squelette. Il doit être fixé avec la Commande avant d'être codé de par
 | Documentation d'API | OpenAPI / Swagger (`/docs/`), via `utoipa` | Générée depuis le code, comme le Swagger des services NestJS |
 | Santé       | `GET /v1/health` vérifie MongoDB, `503` si injoignable | Kong et l'orchestrateur écartent une instance sans base (ENF-01) |
 | Environnement dev | Docker Compose + `watch` | Même fonctionnement que le Catalogue et la Commande     |
+| Client HTTP | `reqwest` (sans TLS)         | Appels internes au Catalogue en http ; délai maximal configurable |
+| Dates et fuseaux | `chrono` + `chrono-tz`   | Base des fuseaux IANA intégrée au binaire (pas de dépendance à l'image) |
+| Erreurs d'API | `{statusCode, message, error}` | Même format que les services NestJS, pour les fronts |
 | Image de prod | Dockerfile multi-stage, image distroless non root | Image minimale, sans shell (ENF-05) |
 
 Risque relevé par la matrice : l'expérience de l'équipe en Rust est limitée. Le code doit

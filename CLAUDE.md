@@ -5,9 +5,9 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 ## Projet
 
 Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tokio, MongoDB via
-le driver officiel `mongodb`, événements RabbitMQ). L'environnement est en place (serveur,
-base, Docker, Swagger) ; aucune fonctionnalité métier n'est encore développée et le client
-AMQP n'est pas encore choisi.
+le driver officiel `mongodb`, événements RabbitMQ). En cours : SCRUM-103 (créneaux de
+livraison disponibles ; création des livraisons à partir des événements de commande à venir).
+Le client AMQP n'est pas encore choisi.
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -98,12 +98,22 @@ En bref :
 - Structure : `src/lib.rs` construit le routeur (`app(AppState)`, routes sous `/v1`),
   `src/main.rs` ne fait que le démarrage (.env, logs, configuration, base, arrêt propre).
   Chaque module de domaine expose une fonction `router() -> Router<AppState>` fusionnée dans
-  `app()`. `AppState` ne contient que des accès à des ressources externes (la `Database`).
+  `app()`. `AppState` ne contient que des accès à des ressources externes (`Database`,
+  `CatalogueClient`) et l'horloge (`Clock`).
   Les tests d'intégration appellent `delivery::app()` directement
   (`tower::ServiceExt::oneshot`), sans ouvrir de port.
 - Toute route est documentée avec `#[utoipa::path(...)]` (chemin complet, `/v1/...`) et
   ajoutée dans `paths(...)` de `src/openapi.rs` ; les types de requête et de réponse dérivent
   `ToSchema`. Swagger UI : `/docs/`, spécification : `/docs-json`.
+- Règles métier en fonctions pures, sans I/O, qui reçoivent l'heure courante en paramètre
+  (ex. `src/slots/rules.rs`) ; les routes lisent l'heure avec `state.clock.now()`, figée dans
+  les tests (`Clock::Fixed`). Heures stockées et échangées en UTC, affichées dans le fuseau
+  du restaurant (`chrono-tz`).
+- Erreurs des routes : `ApiError` (`src/error.rs`), au format des services NestJS
+  (`statusCode`, `message`, `error`). Messages en français.
+- Appels aux autres services : un client par service (`src/catalogue.rs`), qui distingue
+  « introuvable » (`Ok(None)`), indisponible (problème passager) et réponse illisible.
+  Les tests d'intégration lancent un faux service Axum sur un port libre (`tests/api/common.rs`).
 - Configuration dans `src/config.rs` : toute nouvelle variable passe par
   `Config::from_lookup`, testable sans toucher à l'environnement du processus
   (`std::env::set_var` est `unsafe` en édition 2024).
