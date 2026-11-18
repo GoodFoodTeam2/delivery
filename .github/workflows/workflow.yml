@@ -57,8 +57,22 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # Event Bus de test pour les tests de bout en bout des événements
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: goodfood
+          RABBITMQ_DEFAULT_PASS: goodfood
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
     env:
       MONGO_URI: mongodb://localhost:27017/?directConnection=true
+      EVENT_BUS_URL: amqp://goodfood:goodfood@localhost:5672/%2f
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
