@@ -1,3 +1,4 @@
+use delivery::auth::AuthVerifier;
 use delivery::catalogue::CatalogueClient;
 use delivery::clock::Clock;
 use delivery::config::Config;
@@ -44,6 +45,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Err(err) => tracing::warn!(error = %err, "MongoDB injoignable au démarrage"),
     }
 
+    let auth = AuthVerifier::new(config.auth_jwt_public_key.as_deref())?;
+    if !auth.is_configured() {
+        tracing::warn!(
+            "AUTH_JWT_PUBLIC_KEY absente : les routes authentifiées refuseront toutes les requêtes (401)"
+        );
+    }
+
     let catalogue = CatalogueClient::new(config.catalogue_url.clone(), config.catalogue_timeout)?;
 
     // Réception des événements de commande en tâche de fond (reconnexion automatique).
@@ -61,6 +69,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         catalogue,
         clock: Clock::System,
         event_bus,
+        auth,
     };
 
     let addr = config.socket_addr();

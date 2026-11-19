@@ -75,8 +75,9 @@ Effet : la Livraison crée une livraison à l'état `pending_payment` (une seule
 | `to` | Effet sur la livraison |
 | ---- | ---------------------- |
 | `paid` | `pending_payment` → `scheduled` (planifiée) |
-| `cancelled` | `pending_payment` ou `scheduled` → `cancelled` |
-| autres (`preparing`, `completed`…) | aucun pour l'instant (SCRUM-104) |
+| `preparing` | `scheduled` → `preparing` (en préparation) |
+| `cancelled` | `pending_payment`, `scheduled` ou `preparing` → `cancelled` ; refusé une fois le livreur parti (`in_delivery`) : log `WARN`, message acquitté |
+| `completed` et autres | aucun : `completed` est la conséquence de la livraison côté Commande |
 
 Si la livraison n'existe pas encore (création pas encore traitée, ou refusée), le message est
 remis en file ; après 10 essais, il part dans la file d'erreurs.

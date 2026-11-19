@@ -14,6 +14,7 @@ services:
       CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
       EVENT_BUS_URL: ${EVENT_BUS_URL_FROM_DOCKER:-amqp://goodfood:goodfood@rabbitmq:5672/%2f}
       EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
+      AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY:-}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'

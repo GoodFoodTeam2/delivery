@@ -298,7 +298,7 @@ async fn creates_delivery_on_order_created_then_schedules_it_when_paid() {
     assert_eq!(delivery.address.city, "Toulouse");
     assert_eq!(delivery.contact.phone, "+33612345678");
     assert_eq!(delivery.delivery_fee_cents, 290);
-    assert_eq!(delivery.status_history[0].event_id, created_event);
+    assert_eq!(delivery.status_history[0].event_id, Some(created_event));
 
     bus.publish(
         "order.status_changed",
@@ -317,6 +317,31 @@ async fn creates_delivery_on_order_created_then_schedules_it_when_paid() {
         history,
         [DeliveryStatus::PendingPayment, DeliveryStatus::Scheduled]
     );
+
+    bus.cleanup().await;
+}
+
+#[tokio::test]
+async fn order_preparation_moves_delivery_to_preparing() {
+    let bus = TestBus::start().await;
+    let order_id = new_id();
+
+    bus.publish("order.created", order_created(&new_id(), &order_id, None))
+        .await;
+    bus.publish(
+        "order.status_changed",
+        order_status_changed(&new_id(), &order_id, "created", "paid"),
+    )
+    .await;
+    bus.publish(
+        "order.status_changed",
+        order_status_changed(&new_id(), &order_id, "paid", "preparing"),
+    )
+    .await;
+    let delivery = bus
+        .wait_for_status(&order_id, DeliveryStatus::Preparing)
+        .await;
+    assert_eq!(delivery.status_history.len(), 3);
 
     bus.cleanup().await;
 }

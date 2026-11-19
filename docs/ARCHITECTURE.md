@@ -116,13 +116,44 @@ La Commande publie `order.created` (adresse, contact, frais de livraison, créne
 utiles dans sa collection `deliveries` (historique figé). Contrat, traitement des erreurs et
 demande faite à la Commande (`delivery.requestedAt`) : [EVENTS.md](EVENTS.md).
 
-| Statut de livraison | Signification |
-| ------------------- | ------------- |
-| `pending_payment` | commande validée, paiement pas encore accepté |
-| `scheduled` | commande payée : livraison planifiée sur le créneau retenu |
-| `cancelled` | commande annulée |
+## Suivi de l'état de la livraison (SCRUM-104)
 
-Les états de la tournée (en préparation, en cours, livrée, échec) arrivent avec SCRUM-104.
+```
+pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─▶ delivered
+       │                    │             │                └──────▶ failed
+       └──── cancelled ◀────┴─────────────┘
+```
+
+| Statut de livraison | Signification | Déclenché par |
+| ------------------- | ------------- | ------------- |
+| `pending_payment` | commande validée, paiement pas encore accepté | `order.created` |
+| `scheduled` | commande payée : livraison planifiée sur le créneau retenu | `order.status_changed` → `paid` |
+| `preparing` | commande en préparation au restaurant | `order.status_changed` → `preparing`, ou route de statut |
+| `in_delivery` | commande récupérée, livreur en route | route de statut |
+| `delivered` | commande remise au client | route de statut |
+| `failed` | livraison impossible, raison obligatoire | route de statut |
+| `cancelled` | commande annulée, impossible une fois le livreur parti | `order.status_changed` → `cancelled` |
+
+- `delivered`, `failed` et `cancelled` sont finaux. Les transitions sont des fonctions pures
+  (`src/deliveries/status.rs`) ; une transition déjà faite est sans effet (rejeu, double clic).
+- `order.status_changed` → `completed` est ignoré : c'est la conséquence de `delivered` côté
+  Commande.
+- Route de statut `POST /v1/deliveries/{id}/status` : livreur, franchisé ou administrateur,
+  sans saut d'étape. Le parcours livreur complet (liste des commandes disponibles,
+  réservation) et l'affectation par le franchisé restent à faire (SCRUM-105).
+- Chaque étape est horodatée dans `statusHistory` avec son origine (`eventId` de la Commande,
+  ou `by` : identifiant de l'utilisateur) et sa raison éventuelle : frise de suivi du client
+  et traçabilité (ENF-11).
+- Consultation : `GET /v1/orders/{orderId}/delivery` (suivi client) et
+  `GET /v1/deliveries/{id}`. Un client ne voit que ses livraisons (`404` sinon).
+
+### Authentification (provisoire)
+
+Comme la Commande, en attendant la méthode retenue par le service Auth : JWT RS256 vérifié
+avec `AUTH_JWT_PUBLIC_KEY`, `sub` = UUID de l'utilisateur, `role` parmi `client`,
+`franchisee`, `admin` et `courier` (supposé : le profil livreur n'existe pas encore côté
+Auth). Le jeton ne porte ni le restaurant du franchisé ni l'affectation du livreur : ils
+voient toutes les livraisons jusqu'à SCRUM-105.
 
 ## Exigences non fonctionnelles qui concernent la Livraison
 

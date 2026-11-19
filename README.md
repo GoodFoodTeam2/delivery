@@ -95,6 +95,9 @@ Toutes les routes métier sont versionnées (`/v1`).
 | ---------------- | ------------------------------------------------------------------- |
 | `GET /v1/health` | `200` `{"status":"ok","database":"up","eventBus":"up"}` si tout répond ; `200` avec `"status":"degraded"` si RabbitMQ est injoignable (l'API fonctionne encore) ; `503` si MongoDB est injoignable |
 | `GET /v1/restaurants/{restaurantId}/delivery-slots?date=AAAA-MM-JJ` | Créneaux de livraison proposés au client lors de la commande (voir ci-dessous) |
+| `GET /v1/orders/{orderId}/delivery` | Suivi de la livraison d'une commande (jeton requis) |
+| `GET /v1/deliveries/{deliveryId}` | Détail d'une livraison (jeton requis) |
+| `POST /v1/deliveries/{deliveryId}/status` | Fait avancer une livraison : en préparation, en cours, livrée, échec (livreur, franchisé, administrateur) |
 
 Chaque requête produit une ligne de log JSON (méthode, chemin, statut, durée).
 Les erreurs suivent le format des services NestJS :
@@ -130,6 +133,38 @@ Règles (horaires, fuseau et temps de préparation lus dans le Catalogue) :
 formée, `404` restaurant inconnu, `422` date passée ou au-delà de 7 jours, `503` Catalogue
 indisponible. `startsAt` est la valeur à transmettre à la commande.
 
+### Authentification
+
+**Provisoire**, comme la Commande, en attendant la méthode retenue par le service Auth :
+`Authorization: Bearer <JWT>` signé en RS256 et vérifié avec `AUTH_JWT_PUBLIC_KEY`. Le jeton
+porte `sub` (UUID de l'utilisateur) et `role` (`client`, `franchisee`, `admin` ou `courier`,
+ce dernier supposé). Sans clé configurée, ces routes répondent `401`.
+
+- Un client ne voit que ses livraisons (`404` pour celle d'un autre client).
+- Le livreur, le franchisé et l'administrateur voient toutes les livraisons ; le filtrage par
+  restaurant et par livreur arrive avec SCRUM-105.
+
+### Suivi d'une livraison
+
+`GET /v1/orders/{orderId}/delivery` renvoie le statut, l'heure estimée (`scheduledAt`, début du
+créneau retenu), la frise des étapes (`statusHistory`, avec l'heure de chaque étape),
+l'adresse, le contact et les frais de livraison.
+
+| Statut | Signification | Déclenché par |
+| ------ | ------------- | ------------- |
+| `pending_payment` | commande validée, pas encore payée | `order.created` |
+| `scheduled` | planifiée sur le créneau retenu | `order.status_changed` → `paid` |
+| `preparing` | en préparation au restaurant | `order.status_changed` → `preparing`, ou route de statut |
+| `in_delivery` | livreur en route | route de statut |
+| `delivered` | livrée | route de statut |
+| `failed` | échec de livraison (raison obligatoire) | route de statut |
+| `cancelled` | commande annulée (impossible une fois le livreur parti) | `order.status_changed` → `cancelled` |
+
+`POST /v1/deliveries/{deliveryId}/status` avec `{"status": "failed", "reason": "Client absent"}` :
+`200` (y compris si la livraison est déjà dans ce statut), `403` pour un client, `409` si la
+transition est impossible (ex. `scheduled` → `delivered`), `422` si le statut est inconnu ou
+si la raison d'un échec manque.
+
 ## Événements de commande
 
 La Livraison reçoit les événements de la Commande sur RabbitMQ (exchange `goodfood.events`,
@@ -139,8 +174,8 @@ file `delivery.order-events`) :
   (`delivery.requestedAt`) ou, sans créneau, au premier créneau disponible. Un créneau
   incohérent avec les horaires du restaurant est **refusé** : pas de livraison, message dans
   la file d'erreurs `delivery.order-events.dead-letter` ;
-- `order.status_changed` : `paid` → livraison planifiée (`scheduled`), `cancelled` →
-  livraison annulée.
+- `order.status_changed` : `paid` → livraison planifiée (`scheduled`), `preparing` → en
+  préparation, `cancelled` → livraison annulée.
 
 Les livraisons sont stockées dans la collection `deliveries` (une par commande).
 Contrat détaillé, erreurs et demande faite à la Commande : [docs/EVENTS.md](docs/EVENTS.md).
@@ -183,6 +218,7 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `EVENT_BUS_URL`              | `amqp://goodfood:goodfood@localhost:5673/%2f` | URL de RabbitMQ (amqp uniquement, appel interne) |
 | `EVENT_BUS_URL_FROM_DOCKER`  | `amqp://goodfood:goodfood@rabbitmq:5672/%2f` | URL de RabbitMQ utilisée par le conteneur `api` |
 | `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange commun des événements                       |
+| `AUTH_JWT_PUBLIC_KEY`        | —          | Clé publique RSA (PEM) de vérification des JWT ; `\n` littéraux acceptés (clé sur une ligne). Absente : routes authentifiées en `401` |
 | `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | goodfood | Compte RabbitMQ de développement                     |
 | `RABBITMQ_EXPOSED_PORT`      | 5673       | Port AMQP de RabbitMQ sur la machine hôte                  |
 | `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 15673 | Interface de gestion de RabbitMQ sur la machine hôte     |
@@ -236,12 +272,14 @@ src/                code source Rust
   catalogue.rs      client du Catalogue (horaires, fuseau, temps de préparation)
   clock.rs          horloge, figée dans les tests
   error.rs          format des réponses d'erreur
+  auth.rs           authentification par JWT (provisoire)
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
   slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
-  deliveries/       livraisons : statuts, planification, document et accès MongoDB
+  deliveries/       livraisons : statuts, planification, document, accès MongoDB, autorisations et routes
   events/           événements de commande : format, topologie RabbitMQ, traitement, consommateur
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)
+tests/fixtures/     clés RSA de test (JWT), sans valeur hors des tests
 docs/               documentation projet (architecture, événements)
 .github/            pipeline CI
 Dockerfile          images development / production

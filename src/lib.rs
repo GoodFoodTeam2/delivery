@@ -1,5 +1,6 @@
 //! Microservice Livraison de GoodFood.
 
+pub mod auth;
 pub mod catalogue;
 pub mod clock;
 pub mod config;
@@ -16,6 +17,7 @@ use mongodb::Database;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
+use crate::auth::AuthVerifier;
 use crate::catalogue::CatalogueClient;
 use crate::clock::Clock;
 use crate::events::consumer::EventBusStatus;
@@ -29,12 +31,17 @@ pub struct AppState {
     pub clock: Clock,
     /// Connexion à l'Event Bus, tenue à jour par le consommateur d'événements.
     pub event_bus: EventBusStatus,
+    /// Vérification des jetons d'authentification.
+    pub auth: AuthVerifier,
 }
 
 /// Construit le routeur de l'application. Toutes les routes métier sont versionnées sous
 /// `/v1` ; la documentation est servie sur `/docs`.
 pub fn app(state: AppState) -> Router {
-    let v1 = Router::new().merge(health::router()).merge(slots::router());
+    let v1 = Router::new()
+        .merge(health::router())
+        .merge(slots::router())
+        .merge(deliveries::router());
 
     Router::new()
         .nest("/v1", v1)

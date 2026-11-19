@@ -48,6 +48,10 @@ pub struct Config {
     pub event_bus_url: String,
     /// Exchange des événements (variable `EVENT_BUS_EXCHANGE`).
     pub event_bus_exchange: String,
+    /// Clé publique RSA (PEM) de vérification des JWT (variable `AUTH_JWT_PUBLIC_KEY`).
+    /// Les `\n` littéraux (clé sur une ligne dans `.env`) sont remplacés par des retours à
+    /// la ligne. Absente : les routes authentifiées répondent 401.
+    pub auth_jwt_public_key: Option<String>,
 }
 
 /// Erreur de lecture de la configuration.
@@ -156,6 +160,10 @@ impl Config {
             });
         }
 
+        let auth_jwt_public_key = lookup("AUTH_JWT_PUBLIC_KEY")
+            .filter(|key| !key.trim().is_empty())
+            .map(|key| key.replace("\\n", "\n"));
+
         Ok(Self {
             port,
             mongo_uri,
@@ -164,6 +172,7 @@ impl Config {
             catalogue_timeout: Duration::from_millis(catalogue_timeout_ms),
             event_bus_url,
             event_bus_exchange,
+            auth_jwt_public_key,
         })
     }
 
@@ -184,6 +193,10 @@ impl fmt::Debug for Config {
             .field("catalogue_timeout", &self.catalogue_timeout)
             .field("event_bus_url", &"<masqué>")
             .field("event_bus_exchange", &self.event_bus_exchange)
+            .field(
+                "auth_jwt_public_key",
+                &self.auth_jwt_public_key.as_ref().map(|_| "<définie>"),
+            )
             .finish()
     }
 }
@@ -214,6 +227,22 @@ mod tests {
         assert_eq!(config.catalogue_timeout, Duration::from_millis(3000));
         assert_eq!(config.event_bus_url, DEFAULT_EVENT_BUS_URL);
         assert_eq!(config.event_bus_exchange, "goodfood.events");
+        assert_eq!(config.auth_jwt_public_key, None);
+    }
+
+    #[test]
+    fn reads_public_key_written_on_one_line() {
+        let config = Config::from_lookup(lookup_from(&[(
+            "AUTH_JWT_PUBLIC_KEY",
+            "-----BEGIN PUBLIC KEY-----\\nAAAA\\n-----END PUBLIC KEY-----",
+        )]))
+        .unwrap();
+        assert_eq!(
+            config.auth_jwt_public_key.as_deref(),
+            Some("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----")
+        );
+        let empty = Config::from_lookup(lookup_from(&[("AUTH_JWT_PUBLIC_KEY", " ")])).unwrap();
+        assert_eq!(empty.auth_jwt_public_key, None);
     }
 
     #[test]

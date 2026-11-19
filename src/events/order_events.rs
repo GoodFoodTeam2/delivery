@@ -7,6 +7,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// Clé de routage de la création d'une commande.
 pub const ORDER_CREATED: &str = "order.created";
@@ -64,7 +65,7 @@ pub struct OrderDelivery {
 }
 
 /// Copié tel quel dans la livraison.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryAddress {
     pub line1: String,
@@ -79,7 +80,7 @@ pub struct DeliveryAddress {
 }
 
 /// Copié tel quel dans la livraison.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryContact {
     pub first_name: String,
