@@ -44,8 +44,46 @@ pub struct Delivery {
 pub struct StatusChange {
     pub status: DeliveryStatus,
     pub at: bson::DateTime,
-    /// Identifiant de l'événement de commande à l'origine du changement.
-    pub event_id: String,
+    /// Identifiant de l'événement de commande à l'origine du changement, s'il vient de la
+    /// Commande.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
+    /// Identifiant de l'utilisateur à l'origine du changement, s'il vient de la route de
+    /// statut (traçabilité ; jamais de donnée personnelle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Raison donnée (obligatoire pour un échec de livraison).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl StatusChange {
+    /// Changement provoqué par un événement de la Commande.
+    pub fn from_event(status: DeliveryStatus, at: DateTime<Utc>, event_id: &str) -> Self {
+        Self {
+            status,
+            at: to_bson(at),
+            event_id: Some(event_id.to_string()),
+            by: None,
+            reason: None,
+        }
+    }
+
+    /// Changement demandé par un utilisateur sur la route de statut.
+    pub fn by_user(
+        status: DeliveryStatus,
+        at: DateTime<Utc>,
+        user_id: &str,
+        reason: Option<String>,
+    ) -> Self {
+        Self {
+            status,
+            at: to_bson(at),
+            event_id: None,
+            by: Some(user_id.to_string()),
+            reason,
+        }
+    }
 }
 
 impl Delivery {
@@ -73,7 +111,9 @@ impl Delivery {
             status_history: vec![StatusChange {
                 status: DeliveryStatus::PendingPayment,
                 at: now,
-                event_id: event_id.to_string(),
+                event_id: Some(event_id.to_string()),
+                by: None,
+                reason: None,
             }],
             created_at: now,
             updated_at: now,
@@ -92,7 +132,7 @@ pub fn from_bson(at: bson::DateTime) -> DateTime<Utc> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::events::order_events::OrderDelivery;
     use crate::events::order_events::OrderTotals;
@@ -131,6 +171,15 @@ mod tests {
         }
     }
 
+    /// Livraison de test : commande `order-1` du client `customer-1`, en attente du paiement.
+    pub(crate) fn delivery() -> Delivery {
+        let planned = Planned {
+            requested_at: None,
+            scheduled_at: utc("2026-11-18T11:00:00Z"),
+        };
+        Delivery::from_order("event-1", &order(), planned, utc("2026-11-18T10:00:05Z"))
+    }
+
     #[test]
     fn new_delivery_waits_for_payment_with_copied_order_data() {
         let planned = Planned {
@@ -146,7 +195,10 @@ mod tests {
         assert_eq!(delivery.requested_at, None);
         assert_eq!(from_bson(delivery.scheduled_at), planned.scheduled_at);
         assert_eq!(delivery.status_history.len(), 1);
-        assert_eq!(delivery.status_history[0].event_id, "event-1");
+        assert_eq!(
+            delivery.status_history[0].event_id.as_deref(),
+            Some("event-1")
+        );
         assert_eq!(from_bson(delivery.created_at), now);
         assert!(Uuid::parse_str(&delivery.id).is_ok_and(|id| id.get_version_num() == 7));
     }
@@ -174,6 +226,31 @@ mod tests {
                 .unwrap(),
             "31000"
         );
+    }
+
+    #[test]
+    fn status_change_omits_empty_fields_and_reads_old_documents() {
+        let change = StatusChange::by_user(
+            DeliveryStatus::Failed,
+            utc("2026-11-18T11:00:00Z"),
+            "user-1",
+            Some("Client absent".to_string()),
+        );
+        let document = bson::to_document(&change).unwrap();
+        assert!(!document.contains_key("eventId"));
+        assert_eq!(document.get_str("by").unwrap(), "user-1");
+        assert_eq!(document.get_str("reason").unwrap(), "Client absent");
+
+        // Document écrit avant SCRUM-104 : seulement status, at et eventId.
+        let old = bson::doc! {
+            "status": "scheduled",
+            "at": to_bson(utc("2026-11-18T10:00:00Z")),
+            "eventId": "event-1",
+        };
+        let change: StatusChange = bson::from_document(old).unwrap();
+        assert_eq!(change.event_id.as_deref(), Some("event-1"));
+        assert_eq!(change.by, None);
+        assert_eq!(change.reason, None);
     }
 
     #[test]

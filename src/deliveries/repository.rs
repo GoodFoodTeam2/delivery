@@ -1,8 +1,8 @@
 //! Accès à la collection `deliveries`.
 
-use mongodb::bson::{self, doc};
+use mongodb::bson::{self, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
-use mongodb::options::IndexOptions;
+use mongodb::options::{IndexOptions, ReturnDocument};
 use mongodb::{Collection, Database, IndexModel};
 
 use crate::deliveries::model::{Delivery, StatusChange};
@@ -28,7 +28,18 @@ pub async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
                 .build(),
         )
         .build();
-    collection(db).create_index(unique_order).await?;
+    // Livraisons d'un client (consultation de son historique).
+    let by_customer = IndexModel::builder()
+        .keys(doc! { "customerId": 1, "createdAt": -1 })
+        .options(
+            IndexOptions::builder()
+                .name("customerId_createdAt".to_string())
+                .build(),
+        )
+        .build();
+    collection(db)
+        .create_indexes([unique_order, by_customer])
+        .await?;
     Ok(())
 }
 
@@ -50,29 +61,52 @@ pub async fn insert(db: &Database, delivery: &Delivery) -> mongodb::error::Resul
     }
 }
 
+/// Désigne une livraison par son identifiant ou par celui de sa commande.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryKey<'a> {
+    Id(&'a str),
+    OrderId(&'a str),
+}
+
+impl DeliveryKey<'_> {
+    fn filter(self) -> Document {
+        match self {
+            DeliveryKey::Id(id) => doc! { "_id": id },
+            DeliveryKey::OrderId(order_id) => doc! { "orderId": order_id },
+        }
+    }
+}
+
+pub async fn find(db: &Database, key: DeliveryKey<'_>) -> mongodb::error::Result<Option<Delivery>> {
+    collection(db).find_one(key.filter()).await
+}
+
 pub async fn find_by_order_id(
     db: &Database,
     order_id: &str,
 ) -> mongodb::error::Result<Option<Delivery>> {
-    collection(db).find_one(doc! { "orderId": order_id }).await
+    find(db, DeliveryKey::OrderId(order_id)).await
 }
 
-/// Passe la livraison d'une commande de `from` à `change.status`, seulement si elle est
-/// encore dans le statut `from` (une autre instance a pu la modifier entre-temps).
-/// Renvoie `true` si la livraison a été modifiée.
+/// Passe la livraison de `from` à `change.status`, seulement si elle est encore dans le
+/// statut `from` (une autre instance a pu la modifier entre-temps).
+/// Renvoie la livraison modifiée, ou `None` si elle n'était plus dans le statut `from`.
 pub async fn update_status(
     db: &Database,
-    order_id: &str,
+    key: DeliveryKey<'_>,
     from: DeliveryStatus,
     change: &StatusChange,
-) -> mongodb::error::Result<bool> {
-    let filter = doc! { "orderId": order_id, "status": from.as_str() };
+) -> mongodb::error::Result<Option<Delivery>> {
+    let mut filter = key.filter();
+    filter.insert("status", from.as_str());
     let update = doc! {
         "$set": { "status": change.status.as_str(), "updatedAt": change.at },
         "$push": { "statusHistory": bson::to_bson(change)? },
     };
-    let result = collection(db).update_one(filter, update).await?;
-    Ok(result.modified_count == 1)
+    collection(db)
+        .find_one_and_update(filter, update)
+        .return_document(ReturnDocument::After)
+        .await
 }
 
 fn is_duplicate_key(err: &mongodb::error::Error) -> bool {

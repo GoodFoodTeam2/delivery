@@ -1,4 +1,5 @@
-//! Traitement d'un événement de commande reçu sur l'Event Bus (SCRUM-103).
+//! Traitement d'un événement de commande reçu sur l'Event Bus (SCRUM-103, SCRUM-104).
+//! Effet de chaque statut de commande sur la livraison : `deliveries::status`.
 //!
 //! | Situation                                                     | Décision            |
 //! | ------------------------------------------------------------- | ------------------- |
@@ -16,9 +17,9 @@ use mongodb::Database;
 use serde::de::DeserializeOwned;
 
 use crate::catalogue::{CatalogueClient, CatalogueError};
-use crate::deliveries::model::{Delivery, StatusChange, to_bson};
+use crate::deliveries::model::{Delivery, StatusChange};
 use crate::deliveries::planning;
-use crate::deliveries::repository::{self, InsertOutcome};
+use crate::deliveries::repository::{self, DeliveryKey, InsertOutcome};
 use crate::deliveries::status::{Transition, transition};
 use crate::events::order_events::{
     Envelope, ORDER_CREATED, ORDER_STATUS_CHANGED, OrderCreatedV1, OrderStatusChangedV1,
@@ -189,16 +190,12 @@ impl OrderEventHandler {
                 }
             };
 
-            let change = StatusChange {
-                status: next,
-                at: to_bson(Utc::now()),
-                event_id: event.id.clone(),
-            };
+            let change = StatusChange::from_event(next, Utc::now(), &event.id);
             let mut backoff = Backoff::new(self.delays);
             let updated = loop {
-                match repository::update_status(&self.db, order_id, delivery.status, &change).await
-                {
-                    Ok(updated) => break updated,
+                let key = DeliveryKey::OrderId(order_id);
+                match repository::update_status(&self.db, key, delivery.status, &change).await {
+                    Ok(updated) => break updated.is_some(),
                     Err(err) => backoff.wait("MongoDB", &err).await,
                 }
             };

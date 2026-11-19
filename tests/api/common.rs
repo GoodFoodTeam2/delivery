@@ -3,9 +3,10 @@
 use axum::Router;
 use axum::body::Body;
 use axum::extract::Path;
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use axum::routing::get as get_route;
 use chrono::{DateTime, Utc};
+use delivery::auth::AuthVerifier;
 use delivery::catalogue::CatalogueClient;
 use delivery::clock::Clock;
 use delivery::config::{DEFAULT_MONGO_DB, DEFAULT_MONGO_URI};
@@ -24,6 +25,10 @@ pub const NOW: &str = "2026-11-18T10:00:00Z";
 pub const RESTAURANT_ID: &str = "0194f3b0-0000-7000-8000-000000000001";
 pub const RESTAURANT_SLUG: &str = "smash-capitole";
 
+/// Paire de clés RSA de test (`tests/fixtures/README.md`).
+const JWT_PRIVATE_KEY: &str = include_str!("../fixtures/jwt-test-private.pem");
+const JWT_PUBLIC_KEY: &str = include_str!("../fixtures/jwt-test-public.pem");
+
 /// URL d'un Catalogue injoignable (port fermé).
 pub const UNREACHABLE_CATALOGUE: &str = "http://127.0.0.1:1";
 
@@ -39,7 +44,30 @@ fn state(db: Database, catalogue_url: &str, clock: Clock) -> AppState {
         catalogue,
         clock,
         event_bus: EventBusStatus::default(),
+        auth: AuthVerifier::new(Some(JWT_PUBLIC_KEY)).unwrap(),
     }
+}
+
+/// Jeton signé avec la clé de test pour l'utilisateur `sub` et le rôle donné
+/// (`client`, `franchisee`, `admin`, `courier`).
+pub fn token(role: &str, sub: &str) -> String {
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(JWT_PRIVATE_KEY.as_bytes()).unwrap();
+    let claims = serde_json::json!({
+        "sub": sub,
+        "role": role,
+        "exp": Utc::now().timestamp() + 3600,
+    });
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
+        &claims,
+        &key,
+    )
+    .unwrap()
+}
+
+/// Application branchée sur la base donnée, à l'heure figée `NOW`.
+pub fn app_on(db: Database) -> Router {
+    delivery::app(state(db, UNREACHABLE_CATALOGUE, Clock::Fixed(now())))
 }
 
 /// Base de test : `MONGO_URI` si définie (CI), sinon la base lancée par
@@ -156,6 +184,33 @@ pub async fn get(app: Router, uri: &str) -> (StatusCode, Vec<u8>) {
         .to_bytes()
         .to_vec();
     (status, body)
+}
+
+/// Envoie une requête (jeton et corps JSON facultatifs) ; renvoie le statut et le corps JSON.
+pub async fn send_json(
+    app: Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let request = match body {
+        Some(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_vec(&body).unwrap())),
+        None => request.body(Body::empty()),
+    }
+    .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| panic!("corps non JSON : {}", String::from_utf8_lossy(&body)));
+    (status, json)
 }
 
 /// Comme `get`, avec le corps décodé en JSON.
