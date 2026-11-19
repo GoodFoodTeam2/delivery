@@ -152,6 +152,11 @@ En bref :
   Donnée invalide (message illisible, créneau incohérent) : refus vers la file d'erreurs.
 - Remises en file limitées par le consommateur (`MAX_REQUEUES`, en-tête `x-acquired-count`) :
   depuis RabbitMQ 4, `x-delivery-limit` ne compte pas les `nack` avec remise en file.
+- Publication : tout changement de statut passe par `deliveries::service::change_status`, qui
+  écrit la livraison et l'événement `delivery.status_changed` dans la même transaction
+  (outbox `delivery_events`) ; le relais (`src/events/relay.rs`) publie ensuite avec
+  publisher confirms. Ne jamais publier directement depuis une route ou un traitement.
+  Transactions : replica set obligatoire (`rs0` en local, replica set à un nœud en CI).
 - Tests de bout en bout dans `tests/api/events.rs` : exchange, file et base propres à chaque
   test (`TestBus`), supprimés à la fin.
 

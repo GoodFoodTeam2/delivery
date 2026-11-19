@@ -1,6 +1,6 @@
 # Événements — Microservice Livraison
 
-Événements de l'Event Bus (RabbitMQ) consommés par la Livraison.
+Événements de l'Event Bus (RabbitMQ) consommés et publiés par la Livraison.
 
 > ⚠️ **Provisoire.** Le catalogue d'événements commun (SCRUM-110) n'est pas encore défini.
 > La Livraison s'aligne sur le format publié par la Commande (branche
@@ -94,6 +94,63 @@ remis en file ; après 10 essais, il part dans la file d'erreurs.
 
 Un message n'est acquitté qu'une fois traité : un arrêt du service pendant un traitement ne
 le perd pas, RabbitMQ le relivre.
+
+## Événements publiés
+
+### `delivery.status_changed` (version 1)
+
+Publié sur `goodfood.events` (clé de routage `delivery.status_changed`) à **chaque**
+changement de statut d'une livraison, qu'il vienne d'un événement de la Commande ou de la
+route de statut (`POST /v1/deliveries/{id}/status`). La création (`pending_payment`) n'est
+pas publiée : elle découle de `order.created`.
+
+```json
+{
+  "id": "UUID v7 de l'événement",
+  "type": "delivery.status_changed",
+  "version": 1,
+  "occurredAt": "2026-11-18T12:05:00.000Z",
+  "source": "delivery-service",
+  "data": {
+    "deliveryId": "…",
+    "orderId": "…",
+    "orderNumber": "GF-20261118-0001",
+    "restaurantId": "…",
+    "customerId": "…",
+    "from": "in_delivery",
+    "to": "failed",
+    "changedAt": "2026-11-18T12:05:00Z",
+    "reason": "Client absent"
+  }
+}
+```
+
+| Champ | Description |
+| ----- | ----------- |
+| `from`, `to` | `pending_payment`, `scheduled`, `preparing`, `in_delivery`, `delivered`, `failed` ou `cancelled` |
+| `changedAt` | Heure du changement (frise de suivi) |
+| `reason` | Raison donnée, obligatoire pour `failed` ; absente sinon |
+
+Propriétés AMQP : message persistant, `content-type: application/json`, `messageId` = `id`,
+`type` = `type`, `appId` = `delivery-service`.
+
+**Garanties.** Le changement de statut et l'événement sont écrits dans la même transaction
+MongoDB (outbox, collection `delivery_events`) ; un relais les publie ensuite avec
+confirmation de RabbitMQ (publisher confirms), dans l'ordre, et réessaie sans limite si
+RabbitMQ est indisponible. Livraison « au moins une fois » : dédoublonner par `id`.
+
+### Proposition pour la Commande (SCRUM-104, « mise à jour de la commande »)
+
+La Commande n'a pas encore de consommateur. Proposition, à valider avec elle :
+
+| `to` | Effet proposé sur la commande |
+| ---- | ----------------------------- |
+| `delivered` | `preparing` → `completed` |
+| `failed` | à décider côté Commande (remboursement, réclamation) ; la commande reste en l'état en attendant |
+| `in_delivery`, `preparing`, `scheduled`, `cancelled` | aucun changement de statut ; utile au suivi et au Reporting |
+
+Côté Commande : une file propre (ex. `order.delivery-events`) liée à `goodfood.events` avec la
+clé `delivery.status_changed`, et un traitement idempotent.
 
 ## À faire côté Commande (SCRUM-103)
 

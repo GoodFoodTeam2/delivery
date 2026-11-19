@@ -3,7 +3,7 @@
 use mongodb::bson::{self, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{IndexOptions, ReturnDocument};
-use mongodb::{Collection, Database, IndexModel};
+use mongodb::{ClientSession, Collection, Database, IndexModel};
 
 use crate::deliveries::model::{Delivery, StatusChange};
 use crate::deliveries::status::DeliveryStatus;
@@ -88,14 +88,16 @@ pub async fn find_by_order_id(
     find(db, DeliveryKey::OrderId(order_id)).await
 }
 
-/// Passe la livraison de `from` à `change.status`, seulement si elle est encore dans le
-/// statut `from` (une autre instance a pu la modifier entre-temps).
+/// Dans la transaction `session`, passe la livraison de `from` à `change.status`, seulement
+/// si elle est encore dans le statut `from` (une autre instance a pu la modifier entre-temps).
 /// Renvoie la livraison modifiée, ou `None` si elle n'était plus dans le statut `from`.
-pub async fn update_status(
+/// À appeler par `deliveries::service::change_status`, qui enregistre aussi l'événement.
+pub async fn update_status_in(
     db: &Database,
     key: DeliveryKey<'_>,
     from: DeliveryStatus,
     change: &StatusChange,
+    session: &mut ClientSession,
 ) -> mongodb::error::Result<Option<Delivery>> {
     let mut filter = key.filter();
     filter.insert("status", from.as_str());
@@ -106,6 +108,7 @@ pub async fn update_status(
     collection(db)
         .find_one_and_update(filter, update)
         .return_document(ReturnDocument::After)
+        .session(session)
         .await
 }
 

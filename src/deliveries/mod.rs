@@ -6,6 +6,7 @@ pub mod model;
 pub mod planning;
 pub mod repository;
 pub mod routes;
+pub mod service;
 pub mod status;
 
 pub use routes::router;

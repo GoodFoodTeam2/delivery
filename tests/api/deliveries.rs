@@ -18,14 +18,14 @@ const CUSTOMER_ID: &str = "0194f3b0-3333-7000-8000-000000000001";
 const OTHER_CUSTOMER_ID: &str = "0194f3b0-3333-7000-8000-000000000002";
 const COURIER_ID: &str = "0194f3b0-4444-7000-8000-000000000001";
 
-struct TestApi {
-    db: Database,
-    delivery: Delivery,
+pub struct TestApi {
+    pub db: Database,
+    pub delivery: Delivery,
 }
 
 impl TestApi {
     /// Base propre au test avec une livraison du client `CUSTOMER_ID` au statut donné.
-    async fn with_delivery(status: DeliveryStatus) -> Self {
+    pub async fn with_delivery(status: DeliveryStatus) -> Self {
         let suffix = Uuid::now_v7().simple().to_string();
         let db = common::named_test_database(&format!("delivery_test_{suffix}")).await;
         let mut delivery = Delivery::from_order(
@@ -58,19 +58,19 @@ impl TestApi {
         send_json(self.app(), Method::GET, uri, token, None).await
     }
 
-    async fn change_status(&self, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+    pub async fn change_status(&self, token: Option<&str>, body: Value) -> (StatusCode, Value) {
         let uri = format!("/v1/deliveries/{}/status", self.delivery.id);
         send_json(self.app(), Method::POST, &uri, token, Some(body)).await
     }
 
-    async fn stored(&self) -> Delivery {
+    pub async fn stored(&self) -> Delivery {
         repository::find_by_order_id(&self.db, &self.delivery.order_id)
             .await
             .unwrap()
             .unwrap()
     }
 
-    async fn cleanup(self) {
+    pub async fn cleanup(self) {
         self.db.drop().await.unwrap();
     }
 }
@@ -105,7 +105,7 @@ fn client() -> String {
     token("client", CUSTOMER_ID)
 }
 
-fn courier() -> String {
+pub fn courier() -> String {
     token("courier", COURIER_ID)
 }
 

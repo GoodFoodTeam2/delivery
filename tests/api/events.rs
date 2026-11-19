@@ -408,6 +408,12 @@ async fn replayed_events_do_not_duplicate_delivery() {
     assert_eq!(delivery.status_history.len(), 2);
     assert_eq!(bus.delivery_count().await, 2);
     assert_eq!(bus.dead_letter_count().await, 0);
+    // Un seul changement de statut (paiement) : un seul événement à publier.
+    let events = delivery::events::outbox::collection(&bus.db)
+        .count_documents(doc! { "payload.orderId": &order_id })
+        .await
+        .unwrap();
+    assert_eq!(events, 1);
 
     bus.cleanup().await;
 }

@@ -147,6 +147,15 @@ pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─�
 - Consultation : `GET /v1/orders/{orderId}/delivery` (suivi client) et
   `GET /v1/deliveries/{id}`. Un client ne voit que ses livraisons (`404` sinon).
 
+### Mise à jour de la commande
+
+Chaque changement de statut est publié sous `delivery.status_changed` (contrat :
+[EVENTS.md](EVENTS.md)). Le statut et l'événement sont écrits dans la même transaction
+MongoDB (outbox `delivery_events`, `src/deliveries/service.rs`), puis publiés par un relais
+(`src/events/relay.rs`) avec confirmation de RabbitMQ : pas d'événement perdu, pas
+d'événement pour un changement annulé (ENF-01, ENF-11). La Commande doit encore consommer cet
+événement (proposition : `delivered` → commande `completed`).
+
 ### Authentification (provisoire)
 
 Comme la Commande, en attendant la méthode retenue par le service Auth : JWT RS256 vérifié
