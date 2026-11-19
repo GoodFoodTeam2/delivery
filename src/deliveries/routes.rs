@@ -11,10 +11,10 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::AuthenticatedUser;
-use crate::deliveries::access;
 use crate::deliveries::model::{Delivery, StatusChange, from_bson};
 use crate::deliveries::repository::{self, DeliveryKey};
 use crate::deliveries::status::{DeliveryStatus, ManualStatus, Transition, manual_transition};
+use crate::deliveries::{access, service};
 use crate::error::{ApiError, ErrorBody};
 use crate::events::order_events::{DeliveryAddress, DeliveryContact};
 
@@ -206,7 +206,7 @@ pub async fn change_status(
         };
 
         let change = StatusChange::by_user(next, state.clock.now(), &user.id, reason.clone());
-        let updated = repository::update_status(&state.db, key, delivery.status, &change)
+        let updated = service::change_status(&state.db, key, delivery.status, &change)
             .await
             .map_err(database_unavailable)?;
         if let Some(updated) = updated {

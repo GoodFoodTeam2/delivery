@@ -18,9 +18,9 @@ use serde::de::DeserializeOwned;
 
 use crate::catalogue::{CatalogueClient, CatalogueError};
 use crate::deliveries::model::{Delivery, StatusChange};
-use crate::deliveries::planning;
 use crate::deliveries::repository::{self, DeliveryKey, InsertOutcome};
 use crate::deliveries::status::{Transition, transition};
+use crate::deliveries::{planning, service};
 use crate::events::order_events::{
     Envelope, ORDER_CREATED, ORDER_STATUS_CHANGED, OrderCreatedV1, OrderStatusChangedV1,
 };
@@ -194,7 +194,7 @@ impl OrderEventHandler {
             let mut backoff = Backoff::new(self.delays);
             let updated = loop {
                 let key = DeliveryKey::OrderId(order_id);
-                match repository::update_status(&self.db, key, delivery.status, &change).await {
+                match service::change_status(&self.db, key, delivery.status, &change).await {
                     Ok(updated) => break updated.is_some(),
                     Err(err) => backoff.wait("MongoDB", &err).await,
                 }

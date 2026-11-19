@@ -4,8 +4,10 @@ use delivery::clock::Clock;
 use delivery::config::Config;
 use delivery::events::consumer::{EventBusStatus, OrderEventsConsumer};
 use delivery::events::handler::{OrderEventHandler, RetryDelays};
+use delivery::events::relay::OutboxRelay;
 use delivery::events::topology::{ORDER_EVENTS_QUEUE, Topology};
 use delivery::{AppState, database};
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -64,6 +66,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     let consumer_task = tokio::spawn(consumer.run());
 
+    // Publication des changements d'état des livraisons (outbox), en tâche de fond.
+    let relay = OutboxRelay::new(
+        config.event_bus_url.clone(),
+        config.event_bus_exchange.clone(),
+        db.clone(),
+        Duration::from_secs(1),
+    );
+    let relay_task = tokio::spawn(relay.run());
+
     let state = AppState {
         db,
         catalogue,
@@ -82,6 +93,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Un message en cours de traitement n'est pas acquitté : RabbitMQ le relivrera.
     consumer_task.abort();
+    // Un événement en cours de publication reste en attente : il sera publié au redémarrage.
+    relay_task.abort();
     tracing::info!("service Livraison arrêté");
     Ok(())
 }
