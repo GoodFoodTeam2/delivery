@@ -6,7 +6,8 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 
 Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tokio, MongoDB via
 le driver officiel `mongodb`, événements RabbitMQ via `lapin`). Fait : SCRUM-103 (créneaux de
-livraison, création des livraisons à partir des événements de la Commande).
+livraison, création des livraisons à partir des événements de la Commande), SCRUM-104 (états
+de la livraison, suivi client, route de statut).
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -111,6 +112,11 @@ En bref :
   (ex. `src/slots/rules.rs`) ; les routes lisent l'heure avec `state.clock.now()`, figée dans
   les tests (`Clock::Fixed`). Heures stockées et échangées en UTC, affichées dans le fuseau
   du restaurant (`chrono-tz`).
+- Authentification provisoire (`src/auth.rs`) : JWT RS256 vérifié avec `AUTH_JWT_PUBLIC_KEY`,
+  comme la Commande. Une route authentifiée prend un extracteur `AuthenticatedUser` ; les
+  règles d'accès sont des fonctions pures (`src/deliveries/access.rs`). Une ressource d'un
+  autre client renvoie `404`, pas `403`. Tests : `common::token(role, sub)`, signé avec la
+  clé de test de `tests/fixtures/`.
 - Erreurs des routes : `ApiError` (`src/error.rs`), au format des services NestJS
   (`statusCode`, `message`, `error`). Messages en français.
 - Appels aux autres services : un client par service (`src/catalogue.rs`), qui distingue
