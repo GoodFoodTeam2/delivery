@@ -178,6 +178,12 @@ file `delivery.order-events`) :
   préparation, `cancelled` → livraison annulée.
 
 Les livraisons sont stockées dans la collection `deliveries` (une par commande).
+
+En retour, chaque changement de statut d'une livraison est publié sur `goodfood.events` sous
+`delivery.status_changed` (pour la Commande et le Reporting). Le statut et l'événement sont
+écrits dans la même transaction (outbox `delivery_events`), puis un relais publie les
+événements en attente : aucun n'est perdu si RabbitMQ est indisponible. Les transactions
+demandent un replica set MongoDB (`rs0` dans `docker compose`, replica set à un nœud en CI).
 Contrat détaillé, erreurs et demande faite à la Commande : [docs/EVENTS.md](docs/EVENTS.md).
 
 ## Développement sans Docker pour l'API
@@ -277,7 +283,8 @@ src/                code source Rust
   openapi.rs        documentation OpenAPI / Swagger UI
   slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
   deliveries/       livraisons : statuts, planification, document, accès MongoDB, autorisations et routes
-  events/           événements de commande : format, topologie RabbitMQ, traitement, consommateur
+  events/           événements : reçus de la Commande (format, topologie, traitement, consommateur)
+                    et publiés (delivery_events.rs, outbox.rs, relay.rs)
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)
 tests/fixtures/     clés RSA de test (JWT), sans valeur hors des tests
 docs/               documentation projet (architecture, événements)
