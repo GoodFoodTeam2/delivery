@@ -169,4 +169,7 @@ En bref :
   `localhost:8083`, RabbitMQ sur `rabbitmq:5672` / `localhost:5673` (gestion : `localhost:15673`).
 - Le Catalogue (horaires des restaurants) se lance depuis son dépôt ; la Livraison le joint
   sur `localhost:3000`, ou `host.docker.internal:3000` depuis Docker.
+- L'API rejoint le réseau Docker partagé `goodfood` sous l'alias `delivery` : Kong (dépôt
+  `GoodFoodTeam2/gateway`) l'expose sur `localhost:8000/delivery/v1/...` (préfixe retiré).
+  Ne pas renommer l'alias ni le réseau sans mettre à jour `kong.yml`.
 - Image de production : cible `production` du `Dockerfile` (distroless, sans shell, non root).

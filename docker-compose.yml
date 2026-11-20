@@ -20,6 +20,13 @@ services:
       - 'host.docker.internal:host-gateway'
     ports:
       - '${APP_EXPOSED_PORT:-3002}:${PORT:-3002}'
+    networks:
+      default:
+      # Réseau partagé avec l'API Gateway (dépôt GoodFoodTeam2/gateway) : Kong joint l'API
+      # sous le nom `delivery`, sur le port interne (PORT).
+      goodfood:
+        aliases:
+          - delivery
     depends_on:
       mongo:
         condition: service_healthy
@@ -96,3 +103,9 @@ services:
 volumes:
   mongo-data:
   rabbitmq-data:
+
+# Réseau partagé par les microservices GoodFood et l'API Gateway, déclaré sous le même nom
+# dans chaque dépôt : créé par le premier projet démarré, quel qu'il soit.
+networks:
+  goodfood:
+    name: goodfood
