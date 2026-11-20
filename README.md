@@ -59,6 +59,20 @@ sont rapides.
 MongoDB tourne en **replica set à un nœud** (`rs0`), initialisé automatiquement au premier
 démarrage : c'est nécessaire pour les transactions multi-documents et les change streams.
 
+### Accès par l'API Gateway (Kong)
+
+L'API est rattachée au réseau Docker partagé **`goodfood`** sous le nom `delivery`. Avec
+l'API Gateway lancée depuis son dépôt (`GoodFoodTeam2/gateway`, `docker compose up -d`), les
+routes sont accessibles sous le préfixe `/delivery`, retiré par Kong avant de transmettre :
+
+```bash
+curl http://localhost:8000/delivery/v1/health   # → delivery:3002/v1/health
+```
+
+Les clients (web, mobile, administration) passent toujours par Kong ; l'accès direct sur le
+port 3002 ne sert qu'au développement. Le réseau `goodfood` est créé par le premier projet
+démarré (Livraison, Kong ou un autre microservice), dans n'importe quel ordre.
+
 ### Consulter la base avec Mongo Express
 
 Mongo Express (interface web) démarre avec les autres services sur <http://localhost:8083>.

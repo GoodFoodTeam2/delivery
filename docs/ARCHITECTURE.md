@@ -39,6 +39,8 @@ Principes qui s'appliquent à la Livraison :
 - **Base de données dédiée** (NoSQL, MongoDB comme la Commande) : aucun autre service n'y
   accède directement.
 - **Exposition via Kong uniquement** : l'API n'est pas appelée directement par les clients.
+  Kong (dépôt `GoodFoodTeam2/gateway`, SCRUM-108) l'expose sous le préfixe `/delivery`, retiré
+  avant de transmettre (`/delivery/v1/health` → `/v1/health`) : les routes restent en `/v1/...`.
 - **REST** pour les échanges synchrones (consultation, prise en charge, suivi).
 - **Événements RabbitMQ** : le dossier cite explicitement « la mise à jour de la livraison
   après une commande » comme traitement asynchrone. La Livraison consomme le cycle de vie
@@ -194,6 +196,7 @@ voient toutes les livraisons jusqu'à SCRUM-105.
 | Documentation d'API | OpenAPI / Swagger (`/docs/`), via `utoipa` | Générée depuis le code, comme le Swagger des services NestJS |
 | Santé       | `GET /v1/health` vérifie MongoDB, `503` si injoignable | Kong et l'orchestrateur écartent une instance sans base (ENF-01) |
 | Environnement dev | Docker Compose + `watch` | Même fonctionnement que le Catalogue et la Commande     |
+| Accès par Kong | Réseau Docker partagé `goodfood`, alias `delivery`, préfixe `/delivery` | Kong joint chaque service par son nom ; un préfixe par service évite les conflits de chemins (`/v1/restaurants`, `/v1/orders` existent aussi dans le Catalogue et la Commande) |
 | Client HTTP | `reqwest` (sans TLS)         | Appels internes au Catalogue en http ; délai maximal configurable |
 | Dates et fuseaux | `chrono` + `chrono-tz`   | Base des fuseaux IANA intégrée au binaire (pas de dépendance à l'image) |
 | Erreurs d'API | `{statusCode, message, error}` | Même format que les services NestJS, pour les fronts |
