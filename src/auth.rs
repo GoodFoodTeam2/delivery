@@ -3,8 +3,9 @@
 //! **Provisoire**, alignée sur la Commande (`order/src/auth`) en attendant la méthode retenue
 //! par le microservice Auth : jeton `Authorization: Bearer <JWT>` signé en RS256, vérifié avec
 //! la clé publique `AUTH_JWT_PUBLIC_KEY`. Le jeton porte l'identifiant de l'utilisateur (`sub`,
-//! UUID) et son rôle (`role`). Sans clé configurée, toutes les routes authentifiées
-//! répondent 401.
+//! UUID), son rôle (`role`) et, pour un franchisé, son restaurant (`restaurant_id`, UUID : nom
+//! du claim publié par le service Auth, SCRUM-93). Sans clé configurée, toutes les routes
+//! authentifiées répondent 401.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -36,6 +37,9 @@ pub struct AuthenticatedUser {
     /// Identifiant (UUID) de l'utilisateur dans le service Auth.
     pub id: String,
     pub role: Role,
+    /// Restaurant dont le franchisé a la charge (claim `restaurant_id`). Toujours renseigné
+    /// pour un franchisé, `None` pour les autres rôles.
+    pub restaurant_id: Option<String>,
 }
 
 /// Jeton refusé. Le détail est journalisé mais jamais renvoyé au client.
@@ -58,6 +62,8 @@ pub struct AuthConfigError(String);
 struct Claims {
     sub: String,
     role: String,
+    #[serde(default)]
+    restaurant_id: Option<String>,
 }
 
 /// Vérifie les jetons. Partagé par toutes les routes (`AppState`).
@@ -105,9 +111,22 @@ impl AuthVerifier {
         }
         let role = serde_json::from_value(claims.role.into())
             .map_err(|_| AuthError::InvalidClaims("rôle inconnu"))?;
+        // Le restaurant ne compte que pour un franchisé, qui en a forcément un : sans lui, il
+        // ne pourrait accéder à rien.
+        let restaurant_id = match role {
+            Role::Franchisee => match claims.restaurant_id {
+                Some(id) if Uuid::parse_str(&id).is_ok() => Some(id),
+                Some(_) => {
+                    return Err(AuthError::InvalidClaims("restaurant_id n'est pas un UUID"));
+                }
+                None => return Err(AuthError::InvalidClaims("franchisé sans restaurant_id")),
+            },
+            Role::Client | Role::Admin | Role::Courier => None,
+        };
         Ok(AuthenticatedUser {
             id: claims.sub,
             role,
+            restaurant_id,
         })
     }
 }
@@ -139,6 +158,7 @@ mod tests {
     const PRIVATE_KEY: &str = include_str!("../tests/fixtures/jwt-test-private.pem");
     const PUBLIC_KEY: &str = include_str!("../tests/fixtures/jwt-test-public.pem");
     const USER_ID: &str = "0194f3b0-3333-7000-8000-000000000001";
+    const RESTAURANT_ID: &str = "0194f3b0-0000-7000-8000-000000000001";
 
     fn sign(claims: serde_json::Value) -> String {
         let key = EncodingKey::from_rsa_pem(PRIVATE_KEY.as_bytes()).unwrap();
@@ -160,7 +180,8 @@ mod tests {
             verifier().verify(&token).unwrap(),
             AuthenticatedUser {
                 id: USER_ID.to_string(),
-                role: Role::Client
+                role: Role::Client,
+                restaurant_id: None,
             }
         );
     }
@@ -173,9 +194,43 @@ mod tests {
             ("admin", Role::Admin),
             ("courier", Role::Courier),
         ] {
-            let token = sign(json!({ "sub": USER_ID, "role": value }));
+            let token =
+                sign(json!({ "sub": USER_ID, "role": value, "restaurant_id": RESTAURANT_ID }));
             assert_eq!(verifier().verify(&token).unwrap().role, role);
         }
+    }
+
+    #[test]
+    fn reads_the_restaurant_of_a_franchisee_only() {
+        let franchisee =
+            sign(json!({ "sub": USER_ID, "role": "franchisee", "restaurant_id": RESTAURANT_ID }));
+        assert_eq!(
+            verifier().verify(&franchisee).unwrap(),
+            AuthenticatedUser {
+                id: USER_ID.to_string(),
+                role: Role::Franchisee,
+                restaurant_id: Some(RESTAURANT_ID.to_string()),
+            }
+        );
+        // Un restaurant dans le jeton d'un autre rôle ne donne aucun droit.
+        let admin =
+            sign(json!({ "sub": USER_ID, "role": "admin", "restaurant_id": RESTAURANT_ID }));
+        assert_eq!(verifier().verify(&admin).unwrap().restaurant_id, None);
+    }
+
+    #[test]
+    fn rejects_franchisee_without_a_valid_restaurant() {
+        let missing = sign(json!({ "sub": USER_ID, "role": "franchisee" }));
+        assert_eq!(
+            verifier().verify(&missing),
+            Err(AuthError::InvalidClaims("franchisé sans restaurant_id"))
+        );
+        let not_uuid =
+            sign(json!({ "sub": USER_ID, "role": "franchisee", "restaurant_id": "capitole" }));
+        assert_eq!(
+            verifier().verify(&not_uuid),
+            Err(AuthError::InvalidClaims("restaurant_id n'est pas un UUID"))
+        );
     }
 
     #[test]

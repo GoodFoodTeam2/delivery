@@ -26,6 +26,9 @@ pub const SPEC_PATH: &str = "/docs-json";
         deliveries::routes::get_delivery,
         deliveries::routes::get_order_delivery,
         deliveries::routes::change_status,
+        deliveries::back_office::list_restaurant_deliveries,
+        deliveries::back_office::assign_courier,
+        deliveries::back_office::unassign_courier,
     ),
     modifiers(&BearerAuth)
 )]
@@ -71,6 +74,8 @@ mod tests {
             "/v1/deliveries/{deliveryId}",
             "/v1/orders/{orderId}/delivery",
             "/v1/deliveries/{deliveryId}/status",
+            "/v1/back-office/restaurants/{restaurantId}/deliveries",
+            "/v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier",
         ] {
             assert!(spec.paths.paths.contains_key(path), "{path}");
         }

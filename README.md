@@ -111,7 +111,10 @@ Toutes les routes métier sont versionnées (`/v1`).
 | `GET /v1/restaurants/{restaurantId}/delivery-slots?date=AAAA-MM-JJ` | Créneaux de livraison proposés au client lors de la commande (voir ci-dessous) |
 | `GET /v1/orders/{orderId}/delivery` | Suivi de la livraison d'une commande (jeton requis) |
 | `GET /v1/deliveries/{deliveryId}` | Détail d'une livraison (jeton requis) |
-| `POST /v1/deliveries/{deliveryId}/status` | Fait avancer une livraison : en préparation, en cours, livrée, échec (livreur, franchisé, administrateur) |
+| `POST /v1/deliveries/{deliveryId}/status` | Fait avancer une livraison : en préparation, en cours, livrée, échec (livreur affecté, franchisé du restaurant, administrateur) |
+| `GET /v1/back-office/restaurants/{restaurantId}/deliveries` | Livraisons du restaurant par créneau et par statut, retards (franchisé, administrateur) |
+| `PUT /v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier` | Affecte un livreur à la livraison (franchisé, administrateur) |
+| `DELETE /v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier` | Retire le livreur affecté (franchisé, administrateur) |
 
 Chaque requête produit une ligne de log JSON (méthode, chemin, statut, durée).
 Les erreurs suivent le format des services NestJS :
@@ -151,12 +154,21 @@ indisponible. `startsAt` est la valeur à transmettre à la commande.
 
 **Provisoire**, comme la Commande, en attendant la méthode retenue par le service Auth :
 `Authorization: Bearer <JWT>` signé en RS256 et vérifié avec `AUTH_JWT_PUBLIC_KEY`. Le jeton
-porte `sub` (UUID de l'utilisateur) et `role` (`client`, `franchisee`, `admin` ou `courier`,
-ce dernier supposé). Sans clé configurée, ces routes répondent `401`.
+porte `sub` (UUID de l'utilisateur), `role` (`client`, `franchisee`, `admin` ou `courier`,
+ce dernier supposé) et, pour un franchisé, `restaurant_id` (UUID de son restaurant, nom du
+claim publié par le service Auth ; un jeton de franchisé sans ce claim est refusé). Sans clé
+configurée, ces routes répondent `401`.
 
-- Un client ne voit que ses livraisons (`404` pour celle d'un autre client).
-- Le livreur, le franchisé et l'administrateur voient toutes les livraisons ; le filtrage par
-  restaurant et par livreur arrive avec SCRUM-105.
+| Rôle | Consulte | Fait avancer |
+| ---- | -------- | ------------ |
+| client | ses livraisons | — (`403`) |
+| franchisé | les livraisons de son restaurant | les livraisons de son restaurant |
+| livreur | les livraisons qui lui sont affectées, et celles qui ne sont affectées à personne | les livraisons qui lui sont affectées (`403` sinon) |
+| administrateur | toutes | toutes |
+
+Une livraison à laquelle l'utilisateur n'a pas accès répond `404`, sans révéler qu'elle existe.
+Les routes du back-office répondent `403` à un client, à un livreur, et au franchisé d'un
+autre restaurant (comme la Commande).
 
 ### Suivi d'une livraison
 
@@ -175,9 +187,42 @@ l'adresse, le contact et les frais de livraison.
 | `cancelled` | commande annulée (impossible une fois le livreur parti) | `order.status_changed` → `cancelled` |
 
 `POST /v1/deliveries/{deliveryId}/status` avec `{"status": "failed", "reason": "Client absent"}` :
-`200` (y compris si la livraison est déjà dans ce statut), `403` pour un client, `409` si la
-transition est impossible (ex. `scheduled` → `delivered`), `422` si le statut est inconnu ou
-si la raison d'un échec manque.
+`200` (y compris si la livraison est déjà dans ce statut), `403` pour un client ou un livreur
+à qui la livraison n'est pas affectée, `409` si la transition est impossible (ex. `scheduled` →
+`delivered`) ou si la livraison part (`in_delivery`) sans livreur affecté, `422` si le statut
+est inconnu ou si la raison d'un échec manque.
+
+Chaque livraison porte aussi `courierId` / `courierAssignedAt` (livreur affecté, `null` sinon),
+`late` et `delayMinutes` (voir ci-dessous).
+
+### Logistique du franchisé (back-office)
+
+`GET /v1/back-office/restaurants/{restaurantId}/deliveries` liste les livraisons du
+restaurant **par créneau croissant**, paginées (`{"items", "page", "limit", "total",
+"totalPages"}`, comme les listes de la Commande). Filtres combinables :
+
+| Paramètre | Effet |
+| --------- | ----- |
+| `status` | statut, répétable : `?status=scheduled&status=preparing` ; `?status=failed` pour les échecs |
+| `from`, `to` | créneaux qui commencent dans `[from, to[` (ISO 8601), ex. le service du midi |
+| `late=true` | livraisons pas encore livrées dont le créneau est dépassé |
+| `assigned` | `false` : livraisons à affecter ; `true` : déjà affectées |
+| `page`, `limit` | page à partir de 1 (défaut 1), taille de 1 à 100 (défaut 20) |
+
+Erreurs : `400` paramètre invalide ou inconnu, restaurant qui n'est pas un UUID ou période vide.
+
+**Retards** : une livraison planifiée, en préparation ou en cours est en retard (`late: true`)
+dès que son créneau de 15 minutes est terminé (`scheduledAt` + 15 min) ; `delayMinutes` donne
+le retard en minutes entamées. Une livraison livrée garde le retard qu'elle avait à la
+livraison. Les livraisons en attente de paiement, en échec ou annulées ne sont jamais en
+retard ; les échecs se suivent avec `?status=failed` et leur raison (`statusHistory`).
+
+**Affectation d'un livreur** : `PUT …/deliveries/{deliveryId}/courier` avec
+`{"courierId": "<UUID du livreur>"}` affecte ou remplace le livreur ; `DELETE` le retire.
+Possible seulement quand la livraison est planifiée ou en préparation (`409` sinon) ;
+réaffecter le même livreur est sans effet. Le livreur affecté est le seul livreur à pouvoir
+faire avancer la livraison, et une livraison ne part qu'avec un livreur. L'affectation n'est
+pas publiée sur l'Event Bus.
 
 ## Événements de commande
 
@@ -296,7 +341,8 @@ src/                code source Rust
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
   slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
-  deliveries/       livraisons : statuts, planification, document, accès MongoDB, autorisations et routes
+  deliveries/       livraisons : statuts, planification, document, accès MongoDB, autorisations,
+                    routes, logistique du franchisé (logistics.rs) et back-office (back_office.rs)
   events/           événements : reçus de la Commande (format, topologie, traitement, consommateur)
                     et publiés (delivery_events.rs, outbox.rs, relay.rs)
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)

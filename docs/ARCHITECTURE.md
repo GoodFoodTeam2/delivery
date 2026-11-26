@@ -140,9 +140,10 @@ pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─�
   (`src/deliveries/status.rs`) ; une transition déjà faite est sans effet (rejeu, double clic).
 - `order.status_changed` → `completed` est ignoré : c'est la conséquence de `delivered` côté
   Commande.
-- Route de statut `POST /v1/deliveries/{id}/status` : livreur, franchisé ou administrateur,
-  sans saut d'étape. Le parcours livreur complet (liste des commandes disponibles,
-  réservation) et l'affectation par le franchisé restent à faire (SCRUM-105).
+- Route de statut `POST /v1/deliveries/{id}/status` : livreur affecté, franchisé du restaurant
+  ou administrateur, sans saut d'étape. L'affectation par le franchisé est décrite plus bas
+  (SCRUM-105) ; le parcours livreur complet (liste des commandes disponibles, réservation par
+  le livreur lui-même) reste à faire.
 - Chaque étape est horodatée dans `statusHistory` avec son origine (`eventId` de la Commande,
   ou `by` : identifiant de l'utilisateur) et sa raison éventuelle : frise de suivi du client
   et traçabilité (ENF-11).
@@ -163,8 +164,42 @@ d'événement pour un changement annulé (ENF-01, ENF-11). La Commande doit enco
 Comme la Commande, en attendant la méthode retenue par le service Auth : JWT RS256 vérifié
 avec `AUTH_JWT_PUBLIC_KEY`, `sub` = UUID de l'utilisateur, `role` parmi `client`,
 `franchisee`, `admin` et `courier` (supposé : le profil livreur n'existe pas encore côté
-Auth). Le jeton ne porte ni le restaurant du franchisé ni l'affectation du livreur : ils
-voient toutes les livraisons jusqu'à SCRUM-105.
+Auth). Le restaurant du franchisé est lu dans le claim `restaurant_id` (UUID), nom retenu par
+le service Auth (SCRUM-93) ; un jeton de franchisé sans ce claim est refusé.
+
+Écarts restants avec le service Auth (dépôt `auth`, à aligner) : il signe en HS256 (secret
+partagé) alors que la Livraison et la Commande attendent du RS256 avec une clé publique ; ses
+rôles s'écrivent `Client`, `Franchise`, `Admin`, `InternalService` ; il n'a pas de rôle
+livreur ; il ajoute `iss` / `aud`, que la Livraison ne vérifie pas encore. La Commande, de son
+côté, attend encore une liste `restaurantIds`.
+
+## Logistique côté franchisé (SCRUM-105)
+
+Routes sous `/v1/back-office/restaurants/{restaurantId}/deliveries` (règle 3 de la fiche
+d'intégration Kong : le préfixe `/back-office` permettra à Kong de les réserver aux
+franchisés et administrateurs) ; le service vérifie quand même que le franchisé a la charge
+du restaurant (`403` sinon, comme la Commande).
+
+| Besoin (critère d'acceptation) | Réponse |
+| ------------------------------ | ------- |
+| Liste par créneau et par statut | `GET …/deliveries` : tri par `scheduledAt`, filtres `status` (répétable), `from` / `to`, `assigned`, `late`, pagination ; index `restaurantId_scheduledAt` |
+| Affectation | `PUT` / `DELETE …/deliveries/{id}/courier` : livreur affecté (`assignment` : `courierId`, `assignedAt`, `assignedBy`), seulement en `scheduled` ou `preparing` (écriture conditionnelle sur le statut) |
+| Mise à jour du statut | route de statut existante, limitée au restaurant du franchisé et au livreur affecté ; départ (`in_delivery`) refusé sans livreur |
+| Échecs et retards | `?status=failed` (raison dans `statusHistory`) ; `late` / `delayMinutes` calculés à la lecture et filtre `?late=true` |
+
+Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/access.rs`) :
+
+- **Retard** : livraison planifiée, en préparation ou en cours dont le créneau de 15 minutes
+  est terminé ; une livraison livrée garde son retard à la livraison. Calculé à chaque
+  lecture avec l'heure courante, jamais stocké.
+- **Affectation** : la commande est payée et le livreur n'est pas parti. Réaffecter remplace
+  le livreur ; l'ancien perd l'accès. L'affectation n'est pas un changement de statut : elle
+  n'entre pas dans `statusHistory` et n'est pas publiée (à proposer dans le catalogue
+  d'événements, SCRUM-110, si le suivi client doit afficher le livreur).
+- **Livreur** : il voit les livraisons qui lui sont affectées et celles qui ne le sont à
+  personne, et ne fait avancer que les siennes.
+- Le livreur est désigné par son UUID dans le service Auth, sans vérification de son
+  existence (pas d'annuaire des livreurs pour l'instant).
 
 ## Exigences non fonctionnelles qui concernent la Livraison
 
@@ -174,7 +209,7 @@ voient toutes les livraisons jusqu'à SCRUM-105.
 | ENF-03 | Temps de réponse maîtrisé         | Suivi et position du livreur servis vite, y compris aux heures de repas |
 | ENF-04 | Scalabilité horizontale           | Aucun état en mémoire, configuration par variables d'environnement |
 | ENF-05 | Sécurisation des données          | Adresses et positions = données personnelles (RGPD) : accès restreint, pas dans les logs |
-| ENF-06 | Authentifications / autorisations | Un client ne suit que ses commandes ; un livreur ne voit que les commandes disponibles ou les siennes ; un franchisé que celles de son restaurant |
+| ENF-06 | Authentifications / autorisations | Un client ne suit que ses commandes ; un livreur ne voit que les commandes disponibles ou les siennes ; un franchisé que celles de son restaurant (claim `restaurant_id`) |
 | ENF-07 | Maintenabilité du code            | Code lisible, documenté, testé ; Clippy, fmt et tests en CI   |
 | ENF-11 | Supervision et traçabilité        | Logs structurés, historique horodaté des changements d'état   |
 | ENF-12 | Conformité et RSE                 | Engagement développement durable (logistique de livraison)    |

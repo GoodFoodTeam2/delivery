@@ -7,7 +7,8 @@ Contexte pour les assistants de code travaillant sur ce dépôt.
 Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tokio, MongoDB via
 le driver officiel `mongodb`, événements RabbitMQ via `lapin`). Fait : SCRUM-103 (créneaux de
 livraison, création des livraisons à partir des événements de la Commande), SCRUM-104 (états
-de la livraison, suivi client, route de statut).
+de la livraison, suivi client, route de statut), SCRUM-105 (logistique du franchisé : liste
+des livraisons du restaurant, retards, affectation d'un livreur, sous `/v1/back-office/...`).
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -115,8 +116,11 @@ En bref :
 - Authentification provisoire (`src/auth.rs`) : JWT RS256 vérifié avec `AUTH_JWT_PUBLIC_KEY`,
   comme la Commande. Une route authentifiée prend un extracteur `AuthenticatedUser` ; les
   règles d'accès sont des fonctions pures (`src/deliveries/access.rs`). Une ressource d'un
-  autre client renvoie `404`, pas `403`. Tests : `common::token(role, sub)`, signé avec la
-  clé de test de `tests/fixtures/`.
+  autre client renvoie `404`, pas `403`. Le franchisé est limité au restaurant du claim
+  `restaurant_id`, le livreur aux livraisons qui lui sont affectées. Routes d'administration
+  (franchisé, administrateur) sous `/v1/back-office/...` (`src/deliveries/back_office.rs`).
+  Tests : `common::token(role, sub)` et `common::franchisee_token(sub, restaurant_id)`, signés
+  avec la clé de test de `tests/fixtures/`.
 - Erreurs des routes : `ApiError` (`src/error.rs`), au format des services NestJS
   (`statusCode`, `message`, `error`). Messages en français.
 - Appels aux autres services : un client par service (`src/catalogue.rs`), qui distingue
