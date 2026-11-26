@@ -3,7 +3,7 @@
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use delivery::deliveries::model::{Delivery, StatusChange};
+use delivery::deliveries::model::{Assignment, Delivery, StatusChange};
 use delivery::deliveries::planning::Planned;
 use delivery::deliveries::repository;
 use delivery::deliveries::status::DeliveryStatus;
@@ -12,11 +12,14 @@ use mongodb::Database;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::common::{self, RESTAURANT_ID, send_json, token};
+use crate::common::{self, RESTAURANT_ID, franchisee_token, send_json, token};
 
 const CUSTOMER_ID: &str = "0194f3b0-3333-7000-8000-000000000001";
 const OTHER_CUSTOMER_ID: &str = "0194f3b0-3333-7000-8000-000000000002";
-const COURIER_ID: &str = "0194f3b0-4444-7000-8000-000000000001";
+pub const COURIER_ID: &str = "0194f3b0-4444-7000-8000-000000000001";
+pub const OTHER_COURIER_ID: &str = "0194f3b0-4444-7000-8000-000000000002";
+pub const FRANCHISEE_ID: &str = "0194f3b0-5555-7000-8000-000000000001";
+pub const OTHER_RESTAURANT_ID: &str = "0194f3b0-0000-7000-8000-000000000002";
 
 pub struct TestApi {
     pub db: Database,
@@ -24,8 +27,19 @@ pub struct TestApi {
 }
 
 impl TestApi {
-    /// Base propre au test avec une livraison du client `CUSTOMER_ID` au statut donné.
+    /// Base propre au test avec une livraison du client `CUSTOMER_ID` au statut donné,
+    /// affectée au livreur `COURIER_ID` une fois payée.
     pub async fn with_delivery(status: DeliveryStatus) -> Self {
+        let assigned = status != DeliveryStatus::PendingPayment;
+        Self::new(status, assigned).await
+    }
+
+    /// Comme `with_delivery`, mais sans livreur affecté.
+    pub async fn with_unassigned_delivery(status: DeliveryStatus) -> Self {
+        Self::new(status, false).await
+    }
+
+    async fn new(status: DeliveryStatus, assigned: bool) -> Self {
         let suffix = Uuid::now_v7().simple().to_string();
         let db = common::named_test_database(&format!("delivery_test_{suffix}")).await;
         let mut delivery = Delivery::from_order(
@@ -45,16 +59,23 @@ impl TestApi {
                 "event-2",
             ));
         }
+        if assigned {
+            delivery.assignment = Some(Assignment::new(
+                COURIER_ID,
+                utc("2026-11-18T10:02:00Z"),
+                FRANCHISEE_ID,
+            ));
+        }
         repository::ensure_indexes(&db).await.unwrap();
         repository::insert(&db, &delivery).await.unwrap();
         Self { db, delivery }
     }
 
-    fn app(&self) -> Router {
+    pub fn app(&self) -> Router {
         common::app_on(self.db.clone())
     }
 
-    async fn get(&self, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
+    pub async fn get(&self, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
         send_json(self.app(), Method::GET, uri, token, None).await
     }
 
@@ -75,11 +96,11 @@ impl TestApi {
     }
 }
 
-fn utc(value: &str) -> DateTime<Utc> {
+pub fn utc(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value).unwrap().to_utc()
 }
 
-fn order() -> OrderCreatedV1 {
+pub fn order() -> OrderCreatedV1 {
     serde_json::from_value(json!({
         "orderId": Uuid::now_v7().to_string(),
         "orderNumber": "GF-20261118-0001",
@@ -107,6 +128,14 @@ fn client() -> String {
 
 pub fn courier() -> String {
     token("courier", COURIER_ID)
+}
+
+pub fn franchisee() -> String {
+    franchisee_token(FRANCHISEE_ID, RESTAURANT_ID)
+}
+
+pub fn other_franchisee() -> String {
+    franchisee_token(FRANCHISEE_ID, OTHER_RESTAURANT_ID)
 }
 
 #[tokio::test]
@@ -152,16 +181,92 @@ async fn client_cannot_see_someone_elses_delivery() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["message"], "Livraison introuvable");
 
-    // Le livreur et le franchisé voient la livraison.
-    for role in ["courier", "franchisee", "admin"] {
-        let (status, _) = api
-            .get(
-                &format!("/v1/deliveries/{}", api.delivery.id),
-                Some(&token(role, COURIER_ID)),
-            )
+    // Le livreur affecté, le franchisé du restaurant et l'administrateur voient la livraison.
+    for staff in [courier(), franchisee(), token("admin", COURIER_ID)] {
+        let (status, body) = api
+            .get(&format!("/v1/deliveries/{}", api.delivery.id), Some(&staff))
             .await;
-        assert_eq!(status, StatusCode::OK, "{role}");
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn franchisee_or_courier_of_someone_else_cannot_see_the_delivery() {
+    let api = TestApi::with_delivery(DeliveryStatus::Scheduled).await;
+    let uri = format!("/v1/deliveries/{}", api.delivery.id);
+
+    // Franchisé d'un autre restaurant, livreur à qui la livraison n'est pas affectée : 404.
+    for outsider in [other_franchisee(), token("courier", OTHER_COURIER_ID)] {
+        let (status, body) = api.get(&uri, Some(&outsider)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn courier_sees_an_available_delivery_but_cannot_move_it() {
+    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Scheduled).await;
+
+    let other_courier = token("courier", OTHER_COURIER_ID);
+    let (status, body) = api
+        .get(
+            &format!("/v1/deliveries/{}", api.delivery.id),
+            Some(&other_courier),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["courierId"].is_null());
+
+    let (status, body) = api
+        .change_status(Some(&other_courier), json!({ "status": "preparing" }))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["message"],
+        "Cette livraison n'est pas affectée à ce livreur"
+    );
+    assert_eq!(api.stored().await.status, DeliveryStatus::Scheduled);
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn franchisee_moves_deliveries_of_own_restaurant_only() {
+    let api = TestApi::with_delivery(DeliveryStatus::Scheduled).await;
+
+    let (status, body) = api
+        .change_status(Some(&other_franchisee()), json!({ "status": "preparing" }))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(api.stored().await.status, DeliveryStatus::Scheduled);
+
+    let (status, body) = api
+        .change_status(Some(&franchisee()), json!({ "status": "preparing" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let last = api.stored().await.status_history.pop().unwrap();
+    assert_eq!(last.status, DeliveryStatus::Preparing);
+    assert_eq!(last.by.as_deref(), Some(FRANCHISEE_ID));
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn delivery_cannot_leave_without_a_courier() {
+    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Preparing).await;
+
+    let (status, body) = api
+        .change_status(Some(&franchisee()), json!({ "status": "in_delivery" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["message"],
+        "Aucun livreur affecté : affecter un livreur avant le départ en livraison"
+    );
+    assert_eq!(api.stored().await.status, DeliveryStatus::Preparing);
 
     api.cleanup().await;
 }

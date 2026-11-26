@@ -49,14 +49,27 @@ fn state(db: Database, catalogue_url: &str, clock: Clock) -> AppState {
 }
 
 /// Jeton signé avec la clé de test pour l'utilisateur `sub` et le rôle donné
-/// (`client`, `franchisee`, `admin`, `courier`).
+/// (`client`, `admin`, `courier` ; pour un franchisé, `franchisee_token`).
 pub fn token(role: &str, sub: &str) -> String {
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(JWT_PRIVATE_KEY.as_bytes()).unwrap();
-    let claims = serde_json::json!({
+    sign(serde_json::json!({
         "sub": sub,
         "role": role,
         "exp": Utc::now().timestamp() + 3600,
-    });
+    }))
+}
+
+/// Jeton d'un franchisé qui a la charge du restaurant donné (claim `restaurant_id`).
+pub fn franchisee_token(sub: &str, restaurant_id: &str) -> String {
+    sign(serde_json::json!({
+        "sub": sub,
+        "role": "franchisee",
+        "restaurant_id": restaurant_id,
+        "exp": Utc::now().timestamp() + 3600,
+    }))
+}
+
+fn sign(claims: serde_json::Value) -> String {
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(JWT_PRIVATE_KEY.as_bytes()).unwrap();
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
         &claims,

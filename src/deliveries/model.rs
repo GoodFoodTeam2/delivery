@@ -34,6 +34,10 @@ pub struct Delivery {
     pub currency: String,
     /// Historique horodaté des statuts (frise de suivi du client).
     pub status_history: Vec<StatusChange>,
+    /// Livreur affecté par le franchisé (SCRUM-105) ; `null` : pas encore affectée.
+    /// Absent des documents écrits avant SCRUM-105.
+    #[serde(default)]
+    pub assignment: Option<Assignment>,
     pub created_at: bson::DateTime,
     pub updated_at: bson::DateTime,
 }
@@ -55,6 +59,46 @@ pub struct StatusChange {
     /// Raison donnée (obligatoire pour un échec de livraison).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// Affectation d'une livraison à un livreur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Assignment {
+    /// Identifiant (UUID) du livreur dans le service Auth.
+    pub courier_id: String,
+    pub assigned_at: bson::DateTime,
+    /// Identifiant de l'utilisateur (franchisé ou administrateur) qui a affecté la livraison
+    /// (traçabilité).
+    pub assigned_by: String,
+}
+
+impl Assignment {
+    pub fn new(courier_id: &str, at: DateTime<Utc>, by: &str) -> Self {
+        Self {
+            courier_id: courier_id.to_string(),
+            assigned_at: to_bson(at),
+            assigned_by: by.to_string(),
+        }
+    }
+}
+
+impl Delivery {
+    /// Identifiant du livreur affecté, s'il y en a un.
+    pub fn courier_id(&self) -> Option<&str> {
+        self.assignment
+            .as_ref()
+            .map(|assignment| assignment.courier_id.as_str())
+    }
+
+    /// Heure de passage au statut `status`, d'après l'historique (le dernier passage).
+    pub fn reached_at(&self, status: DeliveryStatus) -> Option<DateTime<Utc>> {
+        self.status_history
+            .iter()
+            .rev()
+            .find(|change| change.status == status)
+            .map(|change| from_bson(change.at))
+    }
 }
 
 impl StatusChange {
@@ -115,6 +159,7 @@ impl Delivery {
                 by: None,
                 reason: None,
             }],
+            assignment: None,
             created_at: now,
             updated_at: now,
         }
@@ -251,6 +296,49 @@ pub(crate) mod tests {
         assert_eq!(change.event_id.as_deref(), Some("event-1"));
         assert_eq!(change.by, None);
         assert_eq!(change.reason, None);
+    }
+
+    #[test]
+    fn assignment_is_stored_and_old_documents_have_none() {
+        let mut delivery = delivery();
+        assert_eq!(delivery.courier_id(), None);
+        delivery.assignment = Some(Assignment::new(
+            "courier-1",
+            utc("2026-11-18T10:30:00Z"),
+            "franchisee-1",
+        ));
+        let mut document = bson::to_document(&delivery).unwrap();
+        let assignment = document.get_document("assignment").unwrap();
+        assert_eq!(assignment.get_str("courierId").unwrap(), "courier-1");
+        assert_eq!(assignment.get_str("assignedBy").unwrap(), "franchisee-1");
+        assert!(assignment.get_datetime("assignedAt").is_ok());
+        let read: Delivery = bson::from_document(document.clone()).unwrap();
+        assert_eq!(read.courier_id(), Some("courier-1"));
+
+        // Document écrit avant SCRUM-105 : pas de champ `assignment`.
+        document.remove("assignment");
+        let old: Delivery = bson::from_document(document).unwrap();
+        assert_eq!(old.assignment, None);
+    }
+
+    #[test]
+    fn reached_at_reads_the_status_history() {
+        let mut delivery = delivery();
+        assert_eq!(
+            delivery.reached_at(DeliveryStatus::PendingPayment),
+            Some(utc("2026-11-18T10:00:05Z"))
+        );
+        assert_eq!(delivery.reached_at(DeliveryStatus::Delivered), None);
+        delivery.status_history.push(StatusChange::by_user(
+            DeliveryStatus::Delivered,
+            utc("2026-11-18T11:20:00Z"),
+            "courier-1",
+            None,
+        ));
+        assert_eq!(
+            delivery.reached_at(DeliveryStatus::Delivered),
+            Some(utc("2026-11-18T11:20:00Z"))
+        );
     }
 
     #[test]

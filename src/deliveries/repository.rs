@@ -1,11 +1,14 @@
 //! Accès à la collection `deliveries`.
 
-use mongodb::bson::{self, Document, doc};
+use chrono::{DateTime, Utc};
+use futures_lite::StreamExt;
+use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{IndexOptions, ReturnDocument};
 use mongodb::{ClientSession, Collection, Database, IndexModel};
 
-use crate::deliveries::model::{Delivery, StatusChange};
+use crate::deliveries::logistics::{ASSIGNABLE_STATUSES, ListFilter};
+use crate::deliveries::model::{Assignment, Delivery, StatusChange, to_bson};
 use crate::deliveries::status::DeliveryStatus;
 
 pub const COLLECTION: &str = "deliveries";
@@ -37,8 +40,17 @@ pub async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
                 .build(),
         )
         .build();
+    // Livraisons d'un restaurant par créneau (logistique du franchisé, SCRUM-105).
+    let by_restaurant = IndexModel::builder()
+        .keys(doc! { "restaurantId": 1, "scheduledAt": 1 })
+        .options(
+            IndexOptions::builder()
+                .name("restaurantId_scheduledAt".to_string())
+                .build(),
+        )
+        .build();
     collection(db)
-        .create_indexes([unique_order, by_customer])
+        .create_indexes([unique_order, by_customer, by_restaurant])
         .await?;
     Ok(())
 }
@@ -112,9 +124,179 @@ pub async fn update_status_in(
         .await
 }
 
+/// Une page de livraisons et le nombre total de livraisons qui correspondent aux filtres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub items: Vec<Delivery>,
+    pub total: u64,
+}
+
+/// Livraisons du restaurant qui correspondent aux filtres, par créneau croissant (puis par
+/// identifiant, pour un ordre stable entre deux pages).
+pub async fn list_for_restaurant(
+    db: &Database,
+    restaurant_id: &str,
+    filter: &ListFilter,
+    now: DateTime<Utc>,
+) -> mongodb::error::Result<Page> {
+    let query = list_query(restaurant_id, filter, now);
+    let total = collection(db).count_documents(query.clone()).await?;
+    let mut cursor = collection(db)
+        .find(query)
+        .sort(doc! { "scheduledAt": 1, "_id": 1 })
+        .skip(filter.skip())
+        .limit(i64::from(filter.limit))
+        .await?;
+    let mut items = Vec::new();
+    while let Some(delivery) = cursor.next().await {
+        items.push(delivery?);
+    }
+    Ok(Page { items, total })
+}
+
+/// Filtre MongoDB de la liste des livraisons d'un restaurant.
+pub fn list_query(restaurant_id: &str, filter: &ListFilter, now: DateTime<Utc>) -> Document {
+    let mut query = doc! { "restaurantId": restaurant_id };
+    if let Some(statuses) = filter.statuses_to_match() {
+        let statuses: Vec<&str> = statuses.iter().map(|status| status.as_str()).collect();
+        query.insert("status", doc! { "$in": statuses });
+    }
+    let mut scheduled = Document::new();
+    if let Some(from) = filter.from {
+        scheduled.insert("$gte", to_bson(from));
+    }
+    if let Some(before) = filter.scheduled_before(now) {
+        scheduled.insert("$lt", to_bson(before));
+    }
+    if !scheduled.is_empty() {
+        query.insert("scheduledAt", scheduled);
+    }
+    // `assignment: null` couvre aussi les documents écrits avant SCRUM-105, sans ce champ.
+    match filter.assigned {
+        Some(true) => {
+            query.insert("assignment", doc! { "$ne": Bson::Null });
+        }
+        Some(false) => {
+            query.insert("assignment", Bson::Null);
+        }
+        None => {}
+    }
+    query
+}
+
+/// Affecte la livraison du restaurant à un livreur (`Some`) ou lui retire son livreur
+/// (`None`), seulement si elle est encore dans un statut où c'est permis
+/// (`ASSIGNABLE_STATUSES`). Renvoie la livraison modifiée, ou `None` si elle n'existe pas dans
+/// ce restaurant ou si elle n'est plus dans un de ces statuts.
+pub async fn set_assignment(
+    db: &Database,
+    delivery_id: &str,
+    restaurant_id: &str,
+    assignment: Option<&Assignment>,
+    now: DateTime<Utc>,
+) -> mongodb::error::Result<Option<Delivery>> {
+    let assignable: Vec<&str> = ASSIGNABLE_STATUSES
+        .iter()
+        .map(|status| status.as_str())
+        .collect();
+    let filter = doc! {
+        "_id": delivery_id,
+        "restaurantId": restaurant_id,
+        "status": { "$in": assignable },
+    };
+    let assignment = match assignment {
+        Some(assignment) => bson::to_bson(assignment)?,
+        None => Bson::Null,
+    };
+    let update = doc! { "$set": { "assignment": assignment, "updatedAt": to_bson(now) } };
+    collection(db)
+        .find_one_and_update(filter, update)
+        .return_document(ReturnDocument::After)
+        .await
+}
+
 fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
     matches!(
         err.kind.as_ref(),
         ErrorKind::Write(WriteFailure::WriteError(write_error)) if write_error.code == DUPLICATE_KEY
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deliveries::logistics::DEFAULT_PAGE_SIZE;
+
+    fn utc(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value).unwrap().to_utc()
+    }
+
+    fn filter() -> ListFilter {
+        ListFilter {
+            statuses: Vec::new(),
+            from: None,
+            to: None,
+            assigned: None,
+            late: false,
+            page: 1,
+            limit: DEFAULT_PAGE_SIZE,
+        }
+    }
+
+    const NOW: &str = "2026-11-18T12:00:00Z";
+
+    #[test]
+    fn lists_every_delivery_of_the_restaurant_without_filters() {
+        assert_eq!(
+            list_query("restaurant-1", &filter(), utc(NOW)),
+            doc! { "restaurantId": "restaurant-1" }
+        );
+    }
+
+    #[test]
+    fn filters_by_status_slot_period_and_assignment() {
+        let by_slot = ListFilter {
+            statuses: vec![DeliveryStatus::Scheduled, DeliveryStatus::Preparing],
+            from: Some(utc("2026-11-18T11:00:00Z")),
+            to: Some(utc("2026-11-18T14:00:00Z")),
+            assigned: Some(false),
+            ..filter()
+        };
+        assert_eq!(
+            list_query("restaurant-1", &by_slot, utc(NOW)),
+            doc! {
+                "restaurantId": "restaurant-1",
+                "status": { "$in": ["scheduled", "preparing"] },
+                "scheduledAt": {
+                    "$gte": to_bson(utc("2026-11-18T11:00:00Z")),
+                    "$lt": to_bson(utc("2026-11-18T14:00:00Z")),
+                },
+                "assignment": Bson::Null,
+            }
+        );
+        let assigned = ListFilter {
+            assigned: Some(true),
+            ..filter()
+        };
+        assert_eq!(
+            list_query("restaurant-1", &assigned, utc(NOW)).get_document("assignment"),
+            Ok(&doc! { "$ne": Bson::Null })
+        );
+    }
+
+    #[test]
+    fn late_deliveries_are_active_with_a_past_slot() {
+        let late = ListFilter {
+            late: true,
+            ..filter()
+        };
+        assert_eq!(
+            list_query("restaurant-1", &late, utc(NOW)),
+            doc! {
+                "restaurantId": "restaurant-1",
+                "status": { "$in": ["scheduled", "preparing", "in_delivery"] },
+                "scheduledAt": { "$lt": to_bson(utc("2026-11-18T11:45:00Z")) },
+            }
+        );
+    }
 }
