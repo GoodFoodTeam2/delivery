@@ -2,7 +2,8 @@
 //!
 //! La livraison et l'événement `delivery.status_changed` sont écrits dans la même
 //! transaction MongoDB (outbox) : la Commande et le Reporting sont prévenus de chaque
-//! changement, sans événement perdu ni fantôme. Les transactions demandent un replica set
+//! changement, sans événement perdu ni fantôme. En fin de livraison, la position du livreur
+//! (SCRUM-135) est supprimée dans la même transaction. Les transactions demandent un replica set
 //! (`docker compose` : `rs0` ; CI : replica set à un nœud).
 
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::deliveries::repository::{self, DeliveryKey};
 use crate::deliveries::status::DeliveryStatus;
 use crate::events::delivery_events::DeliveryStatusChangedV1;
 use crate::events::outbox::{self, OutboxEvent};
+use crate::tracking;
 
 /// Nombre maximal d'essais d'une transaction interrompue par un conflit passager.
 const MAX_TRANSACTION_ATTEMPTS: u32 = 10;
@@ -71,6 +73,10 @@ async fn try_change_status(
     let payload = DeliveryStatusChangedV1::new(&updated, from, change);
     let event = OutboxEvent::status_changed(payload, from_bson(change.at));
     outbox::insert(db, &event, &mut session).await?;
+    // Fin de la livraison : la position du livreur n'est plus utile (minimisation, ENF-05).
+    if tracking::rules::closes_tracking(from, change.status) {
+        tracking::repository::delete_in(db, &updated.id, &mut session).await?;
+    }
 
     session.commit_transaction().await?;
     Ok(Some(updated))

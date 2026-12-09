@@ -201,7 +201,7 @@ Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/acce
 - Le livreur est désigné par son UUID dans le service Auth, sans vérification de son
   existence (pas d'annuaire des livreurs pour l'instant).
 
-## Suivi du livreur sur une carte (SCRUM-135, en cours)
+## Suivi du livreur sur une carte (SCRUM-135)
 
 Le client suit sa commande sur une carte (maquette `07-Suivie`) : position du livreur mise
 à jour en continu et adresse de livraison, pendant la livraison seulement.
@@ -211,7 +211,7 @@ Le client suit sa commande sur une carte (maquette `07-Suivie`) : position du li
 | Envoi de la position | `POST /v1/deliveries/{id}/position` (`latitude`, `longitude`, `recordedAt`) par le livreur affecté, pendant la livraison ; `204`, y compris pour une position dépassée (ignorée) |
 | Consultation | `GET /v1/deliveries/{id}/tracking`, interrogé régulièrement (quelques secondes) par le client tant que `trackingOpen` est vrai : statut, `courierPosition` (`latitude`, `longitude`, `recordedAt` ; `null` si suivi fermé ou rien reçu) et adresse de livraison. Réservé au client de la commande (`403` pour un autre rôle, `404` pour un autre client). Diffusion en SSE (change streams MongoDB) possible plus tard, sans état en mémoire |
 | Stockage | Collection `courier_positions` : un document par livraison (`_id` = identifiant de la livraison), dernière position seulement, pas d'historique du trajet (minimisation RGPD, ENF-05). Écriture conditionnelle en une requête (upsert sur `recordedAt` plus ancien) ; index TTL `updatedAt_ttl` (1 h) créé au démarrage, qui supprime les positions abandonnées |
-| Fin du suivi | Passage à `delivered` ou `failed` : position supprimée dans la même transaction que le statut |
+| Fin du suivi | Passage de `in_delivery` à `delivered` ou `failed` : position supprimée dans la même transaction que le statut et son événement (`deliveries::service::change_status`). Une position envoyée pendant ce passage peut être réécrite juste après : elle n'est jamais montrée (suivi fermé) et expire avec l'index TTL |
 | Événements | Positions non publiées sur l'Event Bus : trop fréquentes, aucun autre service n'en a besoin |
 
 Règles, en fonctions pures (`src/tracking/`) :

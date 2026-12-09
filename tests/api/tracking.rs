@@ -395,3 +395,67 @@ async fn tracking_an_unknown_delivery_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     api.cleanup().await;
 }
+
+// --- Fin du suivi : suppression de la position avec le changement de statut ---
+
+#[tokio::test]
+async fn position_is_deleted_when_the_delivery_ends() {
+    for body in [
+        json!({ "status": "delivered" }),
+        json!({ "status": "failed", "reason": "Client absent" }),
+    ] {
+        let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+        report(&api, Some(&courier()), position(10, 43.6045)).await;
+        assert!(stored(&api).await.is_some());
+
+        let (status, response) = api.change_status(Some(&courier()), body.clone()).await;
+
+        assert_eq!(status, StatusCode::OK, "{body} : {response}");
+        assert!(stored(&api).await.is_none(), "{body}");
+        api.cleanup().await;
+    }
+}
+
+#[tokio::test]
+async fn ending_a_delivery_keeps_the_positions_of_other_deliveries() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    report(&api, Some(&courier()), position(10, 43.6045)).await;
+    let other_id = "0194f3b0-7777-7000-8000-000000000001";
+    let at = mongodb::bson::DateTime::from_millis(utc(crate::common::NOW).timestamp_millis());
+    repository::collection(&api.db)
+        .insert_one(CourierPosition {
+            delivery_id: other_id.to_string(),
+            courier_id: OTHER_COURIER_ID.to_string(),
+            latitude: 43.6,
+            longitude: 1.44,
+            recorded_at: at,
+            updated_at: at,
+        })
+        .await
+        .unwrap();
+
+    let (status, _) = api
+        .change_status(Some(&courier()), json!({ "status": "delivered" }))
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(stored(&api).await.is_none());
+    assert!(repository::find(&api.db, other_id).await.unwrap().is_some());
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn repeated_end_of_delivery_has_no_effect_on_positions() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    report(&api, Some(&courier()), position(10, 43.6045)).await;
+
+    for _ in 0..2 {
+        let (status, _) = api
+            .change_status(Some(&courier()), json!({ "status": "delivered" }))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    assert!(stored(&api).await.is_none());
+    api.cleanup().await;
+}

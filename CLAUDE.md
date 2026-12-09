@@ -8,7 +8,9 @@ Microservice **Livraison** de GoodFood (Rust ≥ 1.89, édition 2024, Axum + Tok
 le driver officiel `mongodb`, événements RabbitMQ via `lapin`). Fait : SCRUM-103 (créneaux de
 livraison, création des livraisons à partir des événements de la Commande), SCRUM-104 (états
 de la livraison, suivi client, route de statut), SCRUM-105 (logistique du franchisé : liste
-des livraisons du restaurant, retards, affectation d'un livreur, sous `/v1/back-office/...`).
+des livraisons du restaurant, retards, affectation d'un livreur, sous `/v1/back-office/...`),
+SCRUM-135 (suivi du livreur sur une carte : envoi de la position, suivi client, module
+`src/tracking/`).
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

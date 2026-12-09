@@ -31,6 +31,12 @@ pub fn is_tracking_open(status: DeliveryStatus) -> bool {
     status == DeliveryStatus::InDelivery
 }
 
+/// Le passage de `from` à `to` ferme-t-il le suivi ? Vrai en fin de livraison (`delivered`,
+/// `failed`) : la position du livreur est alors supprimée.
+pub fn closes_tracking(from: DeliveryStatus, to: DeliveryStatus) -> bool {
+    is_tracking_open(from) && !is_tracking_open(to)
+}
+
 /// Vérifie qu'une position mesurée à `recorded_at` est assez récente à l'heure `now`.
 pub fn check_recorded_at(
     recorded_at: DateTime<Utc>,
@@ -77,6 +83,22 @@ mod tests {
             DeliveryStatus::Cancelled,
         ] {
             assert!(!is_tracking_open(status), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn end_of_the_delivery_closes_the_tracking() {
+        use DeliveryStatus::*;
+        assert!(closes_tracking(InDelivery, Delivered));
+        assert!(closes_tracking(InDelivery, Failed));
+        // Départ en livraison, ou étapes d'avant : le suivi n'était pas ouvert.
+        for (from, to) in [
+            (Preparing, InDelivery),
+            (PendingPayment, Scheduled),
+            (Scheduled, Preparing),
+            (Preparing, Cancelled),
+        ] {
+            assert!(!closes_tracking(from, to), "{from:?} → {to:?}");
         }
     }
 

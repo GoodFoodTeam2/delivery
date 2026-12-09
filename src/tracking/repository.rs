@@ -5,7 +5,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use mongodb::bson::doc;
 use mongodb::options::IndexOptions;
-use mongodb::{Collection, Database, IndexModel};
+use mongodb::{ClientSession, Collection, Database, IndexModel};
 
 use crate::deliveries::model::to_bson;
 use crate::deliveries::repository::is_duplicate_key;
@@ -85,4 +85,18 @@ pub async fn find(
     delivery_id: &str,
 ) -> mongodb::error::Result<Option<CourierPosition>> {
     collection(db).find_one(doc! { "_id": delivery_id }).await
+}
+
+/// Supprime la position du livreur, dans la transaction donnée (fin de la livraison, avec le
+/// changement de statut). Sans effet s'il n'y en a pas.
+pub async fn delete_in(
+    db: &Database,
+    delivery_id: &str,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<()> {
+    collection(db)
+        .delete_one(doc! { "_id": delivery_id })
+        .session(session)
+        .await?;
+    Ok(())
 }
