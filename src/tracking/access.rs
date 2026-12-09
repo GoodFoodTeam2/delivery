@@ -5,8 +5,8 @@
 //!   administrateur : non pour l'instant, la story ne parle que du client (à confirmer).
 //!
 //! Refus, comme pour la route de statut : `404` pour une livraison que l'utilisateur ne peut
-//! pas consulter (on ne révèle pas son existence), `403` pour un livreur qui voit la
-//! livraison (à affecter) sans en être chargé.
+//! pas consulter (on ne révèle pas son existence, y compris à un livreur pour une livraison
+//! qui ne lui est pas affectée), `403` pour un rôle qui n'a pas accès à la route.
 
 use crate::auth::{AuthenticatedUser, Role};
 use crate::deliveries::model::Delivery;

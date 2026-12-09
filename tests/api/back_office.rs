@@ -553,11 +553,11 @@ async fn franchisee_removes_the_courier_before_departure() {
     let (status, _) = unassign(&api, &franchisee()).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Le livreur retiré ne peut plus la faire avancer.
+    // Le livreur retiré ne la voit plus et ne peut plus la faire avancer.
     let (status, _) = api
         .change_status(Some(&courier()), json!({ "status": "in_delivery" }))
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     api.cleanup().await;
 }
