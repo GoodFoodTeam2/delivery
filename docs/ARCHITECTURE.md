@@ -228,16 +228,27 @@ Règles, en fonctions pures (`src/tracking/`) :
   la remplace pas (envoi en retard ou en double).
 - Aucune position dans les logs ni dans les messages d'erreur.
 
-Questions ouvertes, à trancher avec l'équipe :
+Décisions prises, et choix provisoires appliqués en attendant l'équipe :
 
-- **Coordonnées de l'adresse** : l'adresse reçue de la Commande n'a pas de coordonnées.
-  Qui la géocode pour la placer sur la carte (front, Commande, Livraison) ?
-- **Autres rôles** : le franchisé ou l'administrateur doivent-ils voir la position ?
-  Pour l'instant, non (la story ne parle que du client).
-- **Fréquence d'envoi** de l'application mobile : fixe l'âge maximal d'une position
-  (2 minutes, provisoire).
-- **Heure d'arrivée estimée** : sur la maquette, mais hors des critères d'acceptation ;
-  hors périmètre pour l'instant.
+- **Coordonnées de l'adresse** : la Commande n'en stocke pas (schéma `Address` du dépôt
+  `order` : `line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`), et
+  la Livraison n'appelle aucun service externe (pas de TLS, pas de clé d'API). Choix : le
+  **front géocode l'adresse** renvoyée par le suivi, avec le fournisseur de cartes qu'il
+  utilise déjà pour afficher la carte. Aucun changement de contrat. À confirmer avec le front.
+- **Autres rôles** : seul le client suit la livraison, comme le dit la story. Le franchisé
+  et l'administrateur voient déjà le statut et le livreur affecté (`GET /v1/deliveries/{id}`,
+  back-office). À ouvrir dans une autre story si le besoin apparaît.
+- **Fréquence d'envoi** de l'application mobile : 5 à 10 secondes conseillées ; une position
+  de plus de 2 minutes est refusée (`MAX_POSITION_AGE_SECONDS`, `src/tracking/rules.rs`).
+  À ajuster avec l'équipe mobile si besoin.
+- **Heure d'arrivée estimée** : sur la maquette, mais hors des critères d'acceptation de
+  SCRUM-135 ; le front peut afficher la fin du créneau (`scheduledAt` + 15 minutes, déjà
+  renvoyé par `GET /v1/deliveries/{id}`). Un calcul d'après la position serait une autre story.
+- **Diffusion en SSE** : non retenue pour SCRUM-135, l'interrogation régulière remplit le
+  critère d'acceptation sans configuration de Kong (buffering) ni code de flux.
+- **API Gateway** : rien à changer dans `kong.yml`. Les deux routes sont sous
+  `/delivery/v1/deliveries/...`, déjà protégé par jeton (tout rôle), et la Livraison n'a pas
+  de limite de débit : les envois fréquents de position ne sont pas bloqués.
 
 ## Exigences non fonctionnelles qui concernent la Livraison
 
