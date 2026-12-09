@@ -7,5 +7,6 @@ mod events;
 mod health;
 mod openapi;
 mod publication;
+mod request_log;
 mod slots;
 mod tracking;

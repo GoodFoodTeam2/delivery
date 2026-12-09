@@ -10,12 +10,13 @@ pub mod error;
 pub mod events;
 pub mod health;
 pub mod openapi;
+pub mod request_log;
 pub mod slots;
 pub mod tracking;
 
 use axum::Router;
 use mongodb::Database;
-use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
 use crate::auth::AuthVerifier;
@@ -48,10 +49,11 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .nest("/v1", v1)
         .merge(openapi::swagger_ui())
-        // Une ligne de log par requête : méthode, chemin, statut et durée.
+        // Une ligne de log par requête : méthode, chemin, statut, durée et identifiant de
+        // requête de Kong (`request_id`).
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
+                .make_span_with(request_log::make_span)
                 .on_response(DefaultOnResponse::new().level(Level::INFO)),
         )
         .with_state(state)
