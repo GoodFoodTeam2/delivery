@@ -97,6 +97,20 @@ jobs:
       - name: Run Tests
         run: cargo nextest run
 
+  # Failles connues des dépendances (base RustSec) : échoue sur une vulnérabilité. Les
+  # avertissements (crate non maintenue, version retirée) sont affichés sans faire échouer.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit dependencies
+        run: cargo audit
+
   # Vérifie que le projet compile avec la version minimale de Rust déclarée (rust-version)
   msrv:
     runs-on: ubuntu-latest
