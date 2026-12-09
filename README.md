@@ -21,7 +21,7 @@ briques du SI via l'API Gateway (Kong).
 | Base de données   | MongoDB 8 (base dédiée au service, driver officiel `mongodb`) |
 | Événements        | RabbitMQ 4 (AMQP), client `lapin`                  |
 | Documentation API | OpenAPI / Swagger UI (`utoipa`)                    |
-| Logs              | `tracing`, sortie JSON                             |
+| Logs              | `tracing`, sortie JSON ; `request_id` = `X-Kong-Request-Id` de Kong |
 | Conteneurisation  | Docker / Docker Compose                            |
 | Tests             | `cargo test` / cargo-nextest                       |
 | Qualité           | Clippy + rustfmt                                   |
@@ -337,6 +337,7 @@ src/                code source Rust
   catalogue.rs      client du Catalogue (horaires, fuseau, temps de préparation)
   clock.rs          horloge, figée dans les tests
   error.rs          format des réponses d'erreur
+  request_log.rs    une ligne de log par requête, avec l'identifiant de requête de Kong
   auth.rs           authentification par JWT (provisoire)
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
