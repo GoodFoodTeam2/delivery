@@ -321,7 +321,7 @@ Décisions prises, et choix provisoires appliqués en attendant l'équipe :
 | Driver MongoDB | `mongodb` (officiel)     | Maintenu par MongoDB, asynchrone sur Tokio                |
 | Replica set | Un nœud en dev (`rs0`)      | Transactions multi-documents et change streams (suivi en temps réel) ; même fonctionnement que la Commande |
 | Version de Rust | 1.89 minimum (`rust-version`) | Version exigée par les dépendances ; vérifiée en CI |
-| Logs        | `tracing`, sortie JSON ; une ligne par requête avec `request_id` = en-tête `X-Kong-Request-Id` (`src/request_log.rs`) | Logs structurés exploitables par la supervision ; même identifiant que le journal de Kong pour suivre une requête de bout en bout (ENF-11) |
+| Logs        | `tracing`, sortie JSON ; une ligne par requête avec `request_id` = en-tête `X-Kong-Request-Id` (`src/request_log.rs`) | Logs structurés exploitables par la supervision ; même identifiant que le journal de Kong pour suivre une requête de bout en bout (ENF-11). Transmis au Catalogue dans le même en-tête lors de la lecture d'un restaurant (créneaux) |
 | Documentation d'API | OpenAPI / Swagger (`/docs/`), via `utoipa` | Générée depuis le code, comme le Swagger des services NestJS |
 | Santé       | `GET /v1/health` vérifie MongoDB, `503` si injoignable | Kong et l'orchestrateur écartent une instance sans base (ENF-01) |
 | Environnement dev | Docker Compose + `watch` | Même fonctionnement que le Catalogue et la Commande     |

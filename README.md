@@ -21,7 +21,7 @@ briques du SI via l'API Gateway (Kong).
 | Base de données   | MongoDB 8 (base dédiée au service, driver officiel `mongodb`) |
 | Événements        | RabbitMQ 4 (AMQP), client `lapin`                  |
 | Documentation API | OpenAPI / Swagger UI (`utoipa`)                    |
-| Logs              | `tracing`, sortie JSON ; `request_id` = `X-Kong-Request-Id` de Kong |
+| Logs              | `tracing`, sortie JSON ; `request_id` = `X-Kong-Request-Id` de Kong, transmis au Catalogue |
 | Conteneurisation  | Docker / Docker Compose                            |
 | Tests             | `cargo test` / cargo-nextest                       |
 | Qualité           | Clippy + rustfmt                                   |

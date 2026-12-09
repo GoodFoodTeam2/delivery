@@ -112,7 +112,11 @@ impl OrderEventHandler {
 
         let mut backoff = Backoff::new(self.delays);
         let restaurant = loop {
-            match self.catalogue.get_restaurant(&order.restaurant_id).await {
+            match self
+                .catalogue
+                .get_restaurant(&order.restaurant_id, None)
+                .await
+            {
                 Ok(restaurant) => break restaurant,
                 Err(CatalogueError::Unavailable(err)) => backoff.wait("Catalogue", &err).await,
                 Err(err @ CatalogueError::InvalidResponse(_)) => {

@@ -1,6 +1,7 @@
 //! Route des créneaux de livraison proposés au client lors de la commande.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::{Json, Router, routing::get};
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::AppState;
 use crate::catalogue::CatalogueError;
 use crate::error::{ApiError, ErrorBody};
+use crate::request_log::request_id;
 use crate::slots::rules;
 
 /// Routes des créneaux, à monter sous `/v1`.
@@ -67,10 +69,11 @@ pub async fn delivery_slots(
     State(state): State<AppState>,
     Path(restaurant_id): Path<String>,
     Query(query): Query<DeliverySlotsQuery>,
+    headers: HeaderMap,
 ) -> Result<Json<DeliverySlotsResponse>, ApiError> {
     let restaurant = state
         .catalogue
-        .get_restaurant(&restaurant_id)
+        .get_restaurant(&restaurant_id, request_id(&headers))
         .await
         .map_err(|err| {
             tracing::error!(error = %err, "lecture du restaurant dans le Catalogue impossible");
