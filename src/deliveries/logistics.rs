@@ -1,5 +1,6 @@
-//! Logistique côté franchisé (SCRUM-105), en fonctions pures : retards, affectation d'un
-//! livreur et filtres de la liste des livraisons d'un restaurant.
+//! Logistique, en fonctions pures : retards, affectation d'un livreur par le franchisé et
+//! filtres de la liste des livraisons d'un restaurant (SCRUM-105) ; réservation d'une
+//! livraison par le livreur lui-même (parcours livreur).
 
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -106,15 +107,26 @@ pub enum ListFilterError {
     InvalidPeriod,
 }
 
+/// Vérifie la pagination d'une liste : page à partir de 1, taille de 1 à `MAX_PAGE_SIZE`.
+pub fn check_pagination(page: u32, limit: u32) -> Result<(), ListFilterError> {
+    if page < 1 {
+        return Err(ListFilterError::InvalidPage);
+    }
+    if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+        return Err(ListFilterError::InvalidLimit);
+    }
+    Ok(())
+}
+
+/// Nombre de livraisons à sauter pour atteindre la page `page` (à partir de 1).
+pub fn skip(page: u32, limit: u32) -> u64 {
+    u64::from(page.saturating_sub(1)) * u64::from(limit)
+}
+
 impl ListFilter {
     /// Vérifie la pagination et la période.
     pub fn validate(self) -> Result<Self, ListFilterError> {
-        if self.page < 1 {
-            return Err(ListFilterError::InvalidPage);
-        }
-        if self.limit < 1 || self.limit > MAX_PAGE_SIZE {
-            return Err(ListFilterError::InvalidLimit);
-        }
+        check_pagination(self.page, self.limit)?;
         if let (Some(from), Some(to)) = (self.from, self.to)
             && from >= to
         {
@@ -152,7 +164,54 @@ impl ListFilter {
 
     /// Nombre de livraisons à sauter pour atteindre la page.
     pub fn skip(&self) -> u64 {
-        u64::from(self.page.saturating_sub(1)) * u64::from(self.limit)
+        skip(self.page, self.limit)
+    }
+}
+
+/// Ce que donne la réservation d'une livraison par un livreur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimDecision {
+    /// Commande prête et sans livreur : elle lui revient.
+    Claim,
+    /// Déjà affectée à ce livreur (requête répétée) : rien à faire.
+    AlreadyClaimed,
+    /// Affectée à un autre livreur (réservée juste avant, ou affectée par le franchisé).
+    TakenByAnother,
+    /// Pas disponible dans ce statut : seule une commande prête se réserve.
+    NotAvailable(DeliveryStatus),
+}
+
+/// Réservation de `delivery` par le livreur `courier_id` (règle « commande disponible ? » de
+/// l'Event Storming) : commande prête (`ready`) et affectée à personne.
+pub fn claim_decision(delivery: &Delivery, courier_id: &str) -> ClaimDecision {
+    match delivery.courier_id() {
+        Some(current) if current == courier_id => ClaimDecision::AlreadyClaimed,
+        Some(_) => ClaimDecision::TakenByAnother,
+        None if delivery.status == DeliveryStatus::Ready => ClaimDecision::Claim,
+        None => ClaimDecision::NotAvailable(delivery.status),
+    }
+}
+
+/// Ce que donne le désistement d'un livreur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseDecision {
+    /// Il n'est pas parti : la livraison redevient à affecter.
+    Release,
+    /// La livraison ne lui est pas affectée.
+    NotAssignedToCourier,
+    /// Déjà partie ou terminée : trop tard pour se désister.
+    TooLate(DeliveryStatus),
+}
+
+/// Désistement du livreur `courier_id` : possible tant qu'il n'est pas parti, comme le
+/// retrait par le franchisé (`ASSIGNABLE_STATUSES`).
+pub fn release_decision(delivery: &Delivery, courier_id: &str) -> ReleaseDecision {
+    if delivery.courier_id() != Some(courier_id) {
+        ReleaseDecision::NotAssignedToCourier
+    } else if is_assignable(delivery.status) {
+        ReleaseDecision::Release
+    } else {
+        ReleaseDecision::TooLate(delivery.status)
     }
 }
 
@@ -260,6 +319,95 @@ mod tests {
         ] {
             assert!(!is_assignable(status), "{status:?}");
         }
+    }
+
+    fn assigned(mut delivery: Delivery, courier_id: &str) -> Delivery {
+        delivery.assignment = Some(Assignment {
+            courier_id: courier_id.to_string(),
+            assigned_at: to_bson(utc("2026-11-18T10:30:00Z")),
+            assigned_by: courier_id.to_string(),
+        });
+        delivery
+    }
+
+    #[test]
+    fn courier_claims_only_a_ready_delivery_without_courier() {
+        let ready = with_status(DeliveryStatus::Ready);
+        assert_eq!(claim_decision(&ready, "courier-1"), ClaimDecision::Claim);
+        for status in [
+            DeliveryStatus::PendingPayment,
+            DeliveryStatus::Scheduled,
+            DeliveryStatus::Preparing,
+            DeliveryStatus::InDelivery,
+            DeliveryStatus::Delivered,
+            DeliveryStatus::Failed,
+            DeliveryStatus::Cancelled,
+        ] {
+            assert_eq!(
+                claim_decision(&with_status(status), "courier-1"),
+                ClaimDecision::NotAvailable(status)
+            );
+        }
+    }
+
+    #[test]
+    fn claim_is_idempotent_and_first_courier_wins() {
+        let claimed = assigned(with_status(DeliveryStatus::Ready), "courier-1");
+        assert_eq!(
+            claim_decision(&claimed, "courier-1"),
+            ClaimDecision::AlreadyClaimed
+        );
+        assert_eq!(
+            claim_decision(&claimed, "courier-2"),
+            ClaimDecision::TakenByAnother
+        );
+        // Affectée par le franchisé avant d'être prête : pas disponible pour un autre.
+        let assigned_early = assigned(with_status(DeliveryStatus::Preparing), "courier-1");
+        assert_eq!(
+            claim_decision(&assigned_early, "courier-2"),
+            ClaimDecision::TakenByAnother
+        );
+    }
+
+    #[test]
+    fn courier_releases_own_delivery_before_departure() {
+        for status in ASSIGNABLE_STATUSES {
+            let delivery = assigned(with_status(status), "courier-1");
+            assert_eq!(
+                release_decision(&delivery, "courier-1"),
+                ReleaseDecision::Release
+            );
+            assert_eq!(
+                release_decision(&delivery, "courier-2"),
+                ReleaseDecision::NotAssignedToCourier
+            );
+        }
+        assert_eq!(
+            release_decision(&with_status(DeliveryStatus::Ready), "courier-1"),
+            ReleaseDecision::NotAssignedToCourier
+        );
+        for status in [
+            DeliveryStatus::InDelivery,
+            DeliveryStatus::Delivered,
+            DeliveryStatus::Failed,
+        ] {
+            let delivery = assigned(with_status(status), "courier-1");
+            assert_eq!(
+                release_decision(&delivery, "courier-1"),
+                ReleaseDecision::TooLate(status)
+            );
+        }
+    }
+
+    #[test]
+    fn pagination_is_checked() {
+        assert_eq!(check_pagination(1, DEFAULT_PAGE_SIZE), Ok(()));
+        assert_eq!(check_pagination(0, 10), Err(ListFilterError::InvalidPage));
+        assert_eq!(
+            check_pagination(1, MAX_PAGE_SIZE + 1),
+            Err(ListFilterError::InvalidLimit)
+        );
+        assert_eq!(skip(3, 20), 40);
     }
 
     #[test]

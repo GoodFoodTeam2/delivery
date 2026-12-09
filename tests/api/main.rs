@@ -2,6 +2,7 @@
 
 mod back_office;
 mod common;
+mod courier;
 mod deliveries;
 mod events;
 mod health;

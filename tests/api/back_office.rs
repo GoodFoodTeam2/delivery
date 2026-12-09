@@ -17,13 +17,13 @@ use crate::deliveries::{
     order, other_franchisee, utc,
 };
 
-/// Base propre au test, remplie de livraisons au besoin.
-struct Restaurant {
-    db: Database,
+/// Base propre au test, remplie de livraisons au besoin (aussi utilisée par `courier`).
+pub struct Restaurant {
+    pub db: Database,
 }
 
 impl Restaurant {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let suffix = Uuid::now_v7().simple().to_string();
         let db = common::named_test_database(&format!("delivery_test_{suffix}")).await;
         repository::ensure_indexes(&db).await.unwrap();
@@ -31,7 +31,7 @@ impl Restaurant {
     }
 
     /// Ajoute une livraison du restaurant `restaurant_id` au créneau et au statut donnés.
-    async fn add(
+    pub async fn add(
         &self,
         restaurant_id: &str,
         scheduled_at: &str,
@@ -75,12 +75,12 @@ impl Restaurant {
         .await
     }
 
-    async fn cleanup(self) {
+    pub async fn cleanup(self) {
         self.db.drop().await.unwrap();
     }
 }
 
-fn ids(body: &Value) -> Vec<String> {
+pub fn ids(body: &Value) -> Vec<String> {
     body["items"]
         .as_array()
         .unwrap()
