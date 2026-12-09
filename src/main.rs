@@ -6,7 +6,7 @@ use delivery::events::consumer::{EventBusStatus, OrderEventsConsumer};
 use delivery::events::handler::{OrderEventHandler, RetryDelays};
 use delivery::events::relay::OutboxRelay;
 use delivery::events::topology::{ORDER_EVENTS_QUEUE, Topology};
-use delivery::{AppState, database};
+use delivery::{AppState, database, tracking};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -45,6 +45,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(()) => tracing::info!(database = %config.mongo_db, "connexion à MongoDB établie"),
         // Le service démarre quand même : /v1/health renvoie 503 tant que la base ne répond pas.
         Err(err) => tracing::warn!(error = %err, "MongoDB injoignable au démarrage"),
+    }
+    // Expiration des positions abandonnées (SCRUM-135). Sans cet index, le service fonctionne :
+    // la position est de toute façon supprimée en fin de livraison ; il sera créé au prochain
+    // démarrage.
+    if let Err(err) = tracking::repository::ensure_indexes(&db).await {
+        tracing::warn!(error = %err, "index des positions des livreurs non créé");
     }
 
     let auth = AuthVerifier::new(config.auth_jwt_public_key.as_deref())?;

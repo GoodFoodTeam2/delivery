@@ -215,7 +215,8 @@ pub async fn set_assignment(
         .await
 }
 
-fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
+/// L'erreur est-elle une violation d'index unique ? (aussi utilisée par `tracking`)
+pub(crate) fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
     matches!(
         err.kind.as_ref(),
         ErrorKind::Write(WriteFailure::WriteError(write_error)) if write_error.code == DUPLICATE_KEY

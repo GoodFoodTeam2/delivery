@@ -199,7 +199,8 @@ pub async fn get(app: Router, uri: &str) -> (StatusCode, Vec<u8>) {
     (status, body)
 }
 
-/// Envoie une requête (jeton et corps JSON facultatifs) ; renvoie le statut et le corps JSON.
+/// Envoie une requête (jeton et corps JSON facultatifs) ; renvoie le statut et le corps JSON
+/// (`null` si la réponse n'a pas de corps, par exemple `204`).
 pub async fn send_json(
     app: Router,
     method: Method,
@@ -221,6 +222,9 @@ pub async fn send_json(
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
     let body = response.into_body().collect().await.unwrap().to_bytes();
+    if body.is_empty() {
+        return (status, serde_json::Value::Null);
+    }
     let json = serde_json::from_slice(&body)
         .unwrap_or_else(|_| panic!("corps non JSON : {}", String::from_utf8_lossy(&body)));
     (status, json)

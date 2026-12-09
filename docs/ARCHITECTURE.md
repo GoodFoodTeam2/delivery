@@ -201,6 +201,55 @@ Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/acce
 - Le livreur est désigné par son UUID dans le service Auth, sans vérification de son
   existence (pas d'annuaire des livreurs pour l'instant).
 
+## Suivi du livreur sur une carte (SCRUM-135)
+
+Le client suit sa commande sur une carte (maquette `07-Suivie`) : position du livreur mise
+à jour en continu et adresse de livraison, pendant la livraison seulement.
+
+| Sujet | Choix |
+| ----- | ----- |
+| Envoi de la position | `POST /v1/deliveries/{id}/position` (`latitude`, `longitude`, `recordedAt`) par le livreur affecté, pendant la livraison ; `204`, y compris pour une position dépassée (ignorée) |
+| Consultation | `GET /v1/deliveries/{id}/tracking`, interrogé régulièrement (quelques secondes) par le client tant que `trackingOpen` est vrai : statut, `courierPosition` (`latitude`, `longitude`, `recordedAt` ; `null` si suivi fermé ou rien reçu) et adresse de livraison. Réservé au client de la commande (`403` pour un autre rôle, `404` pour un autre client). Diffusion en SSE (change streams MongoDB) possible plus tard, sans état en mémoire |
+| Stockage | Collection `courier_positions` : un document par livraison (`_id` = identifiant de la livraison), dernière position seulement, pas d'historique du trajet (minimisation RGPD, ENF-05). Écriture conditionnelle en une requête (upsert sur `recordedAt` plus ancien) ; index TTL `updatedAt_ttl` (1 h) créé au démarrage, qui supprime les positions abandonnées |
+| Fin du suivi | Passage de `in_delivery` à `delivered` ou `failed` : position supprimée dans la même transaction que le statut et son événement (`deliveries::service::change_status`). Une position envoyée pendant ce passage peut être réécrite juste après : elle n'est jamais montrée (suivi fermé) et expire avec l'index TTL |
+| Événements | Positions non publiées sur l'Event Bus : trop fréquentes, aucun autre service n'en a besoin |
+
+Règles, en fonctions pures (`src/tracking/`) :
+
+- **Position** (`model.rs`) : latitude entre −90 et 90, longitude entre −180 et 180 (WGS 84),
+  vérifiées à la désérialisation.
+- **Accès** (`access.rs`) : seul le livreur affecté envoie une position ; seul le client de
+  la commande suit la livraison. Refus comme pour la route de statut : `403` pour un autre
+  rôle ou une livraison à affecter, `404` pour une livraison affectée à un autre livreur.
+- **Statut** : position refusée (`409`) hors de `in_delivery`.
+- **Fenêtre de suivi** (`rules.rs`) : ouverte seulement en `in_delivery`.
+- **Fraîcheur** (`rules.rs`) : position refusée si elle a plus de 2 minutes ou plus de
+  30 secondes d'avance sur le serveur ; une position plus ancienne que celle enregistrée ne
+  la remplace pas (envoi en retard ou en double).
+- Aucune position dans les logs ni dans les messages d'erreur.
+
+Décisions prises, et choix provisoires appliqués en attendant l'équipe :
+
+- **Coordonnées de l'adresse** : la Commande n'en stocke pas (schéma `Address` du dépôt
+  `order` : `line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`), et
+  la Livraison n'appelle aucun service externe (pas de TLS, pas de clé d'API). Choix : le
+  **front géocode l'adresse** renvoyée par le suivi, avec le fournisseur de cartes qu'il
+  utilise déjà pour afficher la carte. Aucun changement de contrat. À confirmer avec le front.
+- **Autres rôles** : seul le client suit la livraison, comme le dit la story. Le franchisé
+  et l'administrateur voient déjà le statut et le livreur affecté (`GET /v1/deliveries/{id}`,
+  back-office). À ouvrir dans une autre story si le besoin apparaît.
+- **Fréquence d'envoi** de l'application mobile : 5 à 10 secondes conseillées ; une position
+  de plus de 2 minutes est refusée (`MAX_POSITION_AGE_SECONDS`, `src/tracking/rules.rs`).
+  À ajuster avec l'équipe mobile si besoin.
+- **Heure d'arrivée estimée** : sur la maquette, mais hors des critères d'acceptation de
+  SCRUM-135 ; le front peut afficher la fin du créneau (`scheduledAt` + 15 minutes, déjà
+  renvoyé par `GET /v1/deliveries/{id}`). Un calcul d'après la position serait une autre story.
+- **Diffusion en SSE** : non retenue pour SCRUM-135, l'interrogation régulière remplit le
+  critère d'acceptation sans configuration de Kong (buffering) ni code de flux.
+- **API Gateway** : rien à changer dans `kong.yml`. Les deux routes sont sous
+  `/delivery/v1/deliveries/...`, déjà protégé par jeton (tout rôle), et la Livraison n'a pas
+  de limite de débit : les envois fréquents de position ne sont pas bloqués.
+
 ## Exigences non fonctionnelles qui concernent la Livraison
 
 | ENF    | Exigence                          | Impact pour ce service                                        |

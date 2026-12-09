@@ -8,3 +8,4 @@ mod health;
 mod openapi;
 mod publication;
 mod slots;
+mod tracking;
