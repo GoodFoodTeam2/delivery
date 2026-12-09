@@ -55,7 +55,7 @@ Commande validée (pas encore payée). Champs lus par la Livraison ; les autres 
 | `currency`, `totals.shippingTotalCents` | Frais de livraison |
 | `delivery.address` | Adresse de livraison (`line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`) |
 | `delivery.contact` | `firstName`, `lastName`, `phone` |
-| **`delivery.requestedAt`** | **Nouveau, demandé à la Commande.** Début du créneau choisi (ISO 8601). Absent ou `null` : dès que possible |
+| `delivery.requestedAt` | Début du créneau choisi (ISO 8601, champ `requestedDeliveryAt` de `POST /v1/orders` côté Commande, PR GoodFoodTeam2/order#8). Absent ou `null` : dès que possible |
 
 Effet : la Livraison crée une livraison à l'état `pending_payment` (une seule par commande).
 
