@@ -112,6 +112,10 @@ Toutes les routes métier sont versionnées (`/v1`).
 | `GET /v1/orders/{orderId}/delivery` | Suivi de la livraison d'une commande (jeton requis) |
 | `GET /v1/deliveries/{deliveryId}` | Détail d'une livraison (jeton requis) |
 | `POST /v1/deliveries/{deliveryId}/status` | Fait avancer une livraison : en préparation, en cours, livrée, échec (livreur affecté, franchisé du restaurant, administrateur) |
+| `GET /v1/deliveries/available` | Commandes prêtes sans livreur, sans adresse ni contact du client (livreur) |
+| `POST /v1/deliveries/{deliveryId}/claim` | Réserve une commande prête : le livreur se l'affecte (livreur) |
+| `DELETE /v1/deliveries/{deliveryId}/claim` | Désistement du livreur avant son départ (livreur) |
+| `GET /v1/deliveries/mine` | Livraisons du livreur pas encore terminées (livreur) |
 | `GET /v1/back-office/restaurants/{restaurantId}/deliveries` | Livraisons du restaurant par créneau et par statut, retards (franchisé, administrateur) |
 | `PUT /v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier` | Affecte un livreur à la livraison (franchisé, administrateur) |
 | `DELETE /v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier` | Retire le livreur affecté (franchisé, administrateur) |
@@ -155,8 +159,8 @@ indisponible. `startsAt` est la valeur à transmettre à la commande.
 Jetons du service Auth : `Authorization: Bearer <JWT>` signé en **HS256** avec la clé
 partagée `JWT_SIGNING_KEY` (même valeur que dans l'Auth et Kong). Vérifiés : signature,
 `exp`, `nbf`, `iss` (`GoodFood.Auth`) et `aud` (`GoodFood.Services`). Le jeton porte `sub`
-(UUID de l'utilisateur), `role` (`Client`, `Franchise`, `Admin`, ou `Courier`, nom proposé
-pour le livreur, pas encore créé dans l'Auth) et, pour un franchisé, `restaurant_id` (UUID de
+(UUID de l'utilisateur), `role` (`Client`, `Franchise`, `Admin` ou `Courier` pour le
+livreur) et, pour un franchisé, `restaurant_id` (UUID de
 son restaurant ; un jeton de franchisé sans ce claim est refusé). `InternalService` n'a
 aucune route ici. Kong vérifie déjà le jeton ; la Livraison le vérifie aussi et applique les
 droits fins. Sans clé configurée, ces routes répondent `401`.
@@ -165,7 +169,7 @@ droits fins. Sans clé configurée, ces routes répondent `401`.
 | ---- | -------- | ------------ |
 | client | ses livraisons | — (`403`) |
 | franchisé | les livraisons de son restaurant | les livraisons de son restaurant |
-| livreur | les livraisons qui lui sont affectées, et celles qui ne sont affectées à personne | les livraisons qui lui sont affectées (`403` sinon) |
+| livreur | les livraisons qui lui sont affectées ; les commandes disponibles par la liste dédiée, sans adresse ni contact | les livraisons qui lui sont affectées |
 | administrateur | toutes | toutes |
 
 Une livraison à laquelle l'utilisateur n'a pas accès répond `404`, sans révéler qu'elle existe.
@@ -183,16 +187,18 @@ l'adresse, le contact et les frais de livraison.
 | `pending_payment` | commande validée, pas encore payée | `order.created` |
 | `scheduled` | planifiée sur le créneau retenu | `order.status_changed` → `paid` |
 | `preparing` | en préparation au restaurant | `order.status_changed` → `preparing`, ou route de statut |
-| `in_delivery` | livreur en route | route de statut |
+| `ready` | commande prête, en attente du livreur | `order.status_changed` → `completed` (préparation terminée) |
+| `in_delivery` | livreur en route (seulement depuis `ready`) | route de statut |
 | `delivered` | livrée | route de statut |
 | `failed` | échec de livraison (raison obligatoire) | route de statut |
-| `cancelled` | commande annulée (impossible une fois le livreur parti) | `order.status_changed` → `cancelled` |
+| `cancelled` | commande annulée (impossible une fois la commande prête) | `order.status_changed` → `cancelled` |
 
 `POST /v1/deliveries/{deliveryId}/status` avec `{"status": "failed", "reason": "Client absent"}` :
-`200` (y compris si la livraison est déjà dans ce statut), `403` pour un client ou un livreur
-à qui la livraison n'est pas affectée, `409` si la transition est impossible (ex. `scheduled` →
-`delivered`) ou si la livraison part (`in_delivery`) sans livreur affecté, `422` si le statut
-est inconnu ou si la raison d'un échec manque.
+`200` (y compris si la livraison est déjà dans ce statut), `403` pour un client, `404` pour un
+livreur à qui la livraison n'est pas affectée, `409` si la transition est impossible (ex.
+`preparing` → `in_delivery` : la commande n'est pas prête) ou si la livraison part
+(`in_delivery`) sans livreur affecté, `422` si le statut est inconnu (`ready` vient de la
+Commande, pas de cette route) ou si la raison d'un échec manque.
 
 Chaque livraison porte aussi `courierId` / `courierAssignedAt` (livreur affecté, `null` sinon),
 `late` et `delayMinutes` (voir ci-dessous).
@@ -213,7 +219,7 @@ restaurant **par créneau croissant**, paginées (`{"items", "page", "limit", "t
 
 Erreurs : `400` paramètre invalide ou inconnu, restaurant qui n'est pas un UUID ou période vide.
 
-**Retards** : une livraison planifiée, en préparation ou en cours est en retard (`late: true`)
+**Retards** : une livraison planifiée, en préparation, prête ou en cours est en retard (`late: true`)
 dès que son créneau de 15 minutes est terminé (`scheduledAt` + 15 min) ; `delayMinutes` donne
 le retard en minutes entamées. Une livraison livrée garde le retard qu'elle avait à la
 livraison. Les livraisons en attente de paiement, en échec ou annulées ne sont jamais en
@@ -221,10 +227,32 @@ retard ; les échecs se suivent avec `?status=failed` et leur raison (`statusHis
 
 **Affectation d'un livreur** : `PUT …/deliveries/{deliveryId}/courier` avec
 `{"courierId": "<UUID du livreur>"}` affecte ou remplace le livreur ; `DELETE` le retire.
-Possible seulement quand la livraison est planifiée ou en préparation (`409` sinon) ;
+Possible seulement quand la livraison est planifiée, en préparation ou prête (`409` sinon) ;
 réaffecter le même livreur est sans effet. Le livreur affecté est le seul livreur à pouvoir
 faire avancer la livraison, et une livraison ne part qu'avec un livreur. L'affectation n'est
 pas publiée sur l'Event Bus.
+
+### Parcours du livreur
+
+Routes réservées au rôle `Courier` (`403` pour les autres rôles).
+
+- `GET /v1/deliveries/available` : commandes **prêtes** (`ready`) sans livreur, par créneau
+  croissant, paginées comme les autres listes ; filtre facultatif `restaurantId` (UUID).
+  Chaque commande montre `orderNumber`, `restaurantId`, `scheduledAt`, `postalCode`, `city`,
+  `countryIsoCode`, `late` et `delayMinutes`, mais ni l'adresse complète ni le contact du
+  client : ils ne sont lisibles qu'une fois la livraison réservée.
+- `POST /v1/deliveries/{deliveryId}/claim` : réserve la commande ; `200` avec le détail
+  complet. Répéter la requête est sans effet. `409` si un autre livreur l'a déjà (de deux
+  réservations simultanées, une seule réussit) ou si la commande n'est pas prête.
+- `DELETE /v1/deliveries/{deliveryId}/claim` : désistement tant que le livreur n'est pas
+  parti ; `204`, la commande redevient disponible. `404` si la livraison ne lui est pas
+  affectée, `409` s'il est déjà parti.
+- `GET /v1/deliveries/mine` : ses livraisons planifiées, en préparation, prêtes ou en cours,
+  par créneau, avec le détail complet (reprise du parcours après un redémarrage de
+  l'application).
+
+Ensuite, le livreur récupère la commande et la livre avec la route de statut
+(`in_delivery`, puis `delivered` ou `failed`) et envoie sa position pendant la livraison.
 
 ## Événements de commande
 
@@ -236,7 +264,8 @@ file `delivery.order-events`) :
   incohérent avec les horaires du restaurant est **refusé** : pas de livraison, message dans
   la file d'erreurs `delivery.order-events.dead-letter` ;
 - `order.status_changed` : `paid` → livraison planifiée (`scheduled`), `preparing` → en
-  préparation, `cancelled` → livraison annulée.
+  préparation, `completed` (préparation terminée) → commande prête (`ready`), `cancelled` →
+  livraison annulée.
 
 Les livraisons sont stockées dans la collection `deliveries` (une par commande).
 

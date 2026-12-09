@@ -10,7 +10,8 @@ livraison, création des livraisons à partir des événements de la Commande), 
 de la livraison, suivi client, route de statut), SCRUM-105 (logistique du franchisé : liste
 des livraisons du restaurant, retards, affectation d'un livreur, sous `/v1/back-office/...`),
 SCRUM-135 (suivi du livreur sur une carte : envoi de la position, suivi client, module
-`src/tracking/`).
+`src/tracking/`), parcours du livreur (commande prête `ready`, commandes disponibles,
+réservation et désistement, livraisons en cours : `src/deliveries/courier.rs`).
 Lancement et variables d'environnement : [README.md](README.md).
 Périmètre, acteurs, place dans le SI et exigences : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -92,7 +93,8 @@ En bref :
 - Rust a été retenu pour ses performances, mais l'équipe débute avec ce langage : préférer
   du code simple et lisible aux génériques, macros ou abstractions astucieuses.
 - Autorisations par rôle : un client ne voit que ses livraisons, un livreur les commandes
-  disponibles et les siennes, un franchisé celles de son restaurant.
+  disponibles (liste sans adresse ni contact du client) et les siennes, un franchisé celles
+  de son restaurant.
 - Consommation d'événements idempotente (un même message peut arriver deux fois).
 - Tests unitaires dans un module `#[cfg(test)] mod tests` du fichier testé ; tests
   d'intégration dans `tests/api/` : un seul binaire (`main.rs`), un module par domaine,
@@ -117,7 +119,7 @@ En bref :
   du restaurant (`chrono-tz`).
 - Authentification (`src/auth.rs`) : jetons du service Auth, JWT HS256 vérifié avec la clé
   partagée `JWT_SIGNING_KEY` (plus `iss`, `aud`, `exp`, `nbf`) ; rôles `Client`, `Franchise`,
-  `Admin` et `Courier` (nom proposé, pas encore dans l'Auth). Une route authentifiée prend un
+  `Admin` et `Courier` (livreur). Une route authentifiée prend un
   extracteur `AuthenticatedUser` ; les
   règles d'accès sont des fonctions pures (`src/deliveries/access.rs`). Une ressource d'un
   autre client renvoie `404`, pas `403`. Le franchisé est limité au restaurant du claim
