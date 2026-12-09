@@ -337,10 +337,10 @@ src/                code source Rust
   catalogue.rs      client du Catalogue (horaires, fuseau, temps de préparation)
   clock.rs          horloge, figée dans les tests
   error.rs          format des réponses d'erreur
-  request_log.rs    une ligne de log par requête, avec l'identifiant de requête de Kong
   auth.rs           authentification par JWT (provisoire)
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
+  request_log.rs    une ligne de log par requête, avec l'identifiant de requête de Kong
   slots/            créneaux de livraison : règles (rules.rs) et route (routes.rs)
   deliveries/       livraisons : statuts, planification, document, accès MongoDB, autorisations,
                     routes, logistique du franchisé (logistics.rs) et back-office (back_office.rs)
