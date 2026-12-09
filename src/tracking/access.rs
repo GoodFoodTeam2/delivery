@@ -4,8 +4,9 @@
 //! - Seul le client de la commande suit la livraison sur la carte. Franchisé et
 //!   administrateur : non pour l'instant, la story ne parle que du client (à confirmer).
 //!
-//! Refus : la route répond `404`, comme pour les livraisons : on ne révèle pas l'existence
-//! d'une livraison à qui n'y a pas accès.
+//! Refus, comme pour la route de statut : `404` pour une livraison que l'utilisateur ne peut
+//! pas consulter (on ne révèle pas son existence), `403` pour un livreur qui voit la
+//! livraison (à affecter) sans en être chargé.
 
 use crate::auth::{AuthenticatedUser, Role};
 use crate::deliveries::model::Delivery;

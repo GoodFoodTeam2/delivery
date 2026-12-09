@@ -6,7 +6,7 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::{deliveries, health, slots};
+use crate::{deliveries, health, slots, tracking};
 
 /// Chemin de l'interface Swagger UI.
 pub const DOCS_PATH: &str = "/docs";
@@ -29,6 +29,7 @@ pub const SPEC_PATH: &str = "/docs-json";
         deliveries::back_office::list_restaurant_deliveries,
         deliveries::back_office::assign_courier,
         deliveries::back_office::unassign_courier,
+        tracking::routes::report_position,
     ),
     modifiers(&BearerAuth)
 )]
@@ -76,6 +77,7 @@ mod tests {
             "/v1/deliveries/{deliveryId}/status",
             "/v1/back-office/restaurants/{restaurantId}/deliveries",
             "/v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier",
+            "/v1/deliveries/{deliveryId}/position",
         ] {
             assert!(spec.paths.paths.contains_key(path), "{path}");
         }

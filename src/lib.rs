@@ -42,7 +42,8 @@ pub fn app(state: AppState) -> Router {
     let v1 = Router::new()
         .merge(health::router())
         .merge(slots::router())
-        .merge(deliveries::router());
+        .merge(deliveries::router())
+        .merge(tracking::router());
 
     Router::new()
         .nest("/v1", v1)

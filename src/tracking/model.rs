@@ -4,8 +4,27 @@
 //! ni dans les messages d'erreur.
 
 use chrono::{DateTime, Utc};
+use mongodb::bson;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+/// Dernière position connue du livreur pour une livraison, collection `courier_positions`.
+/// Un seul document par livraison : pas d'historique du trajet (minimisation, ENF-05).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CourierPosition {
+    /// Identifiant de la livraison suivie.
+    #[serde(rename = "_id")]
+    pub delivery_id: String,
+    /// Livreur qui a envoyé la position (UUID du service Auth).
+    pub courier_id: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Heure de la mesure sur le téléphone du livreur.
+    pub recorded_at: bson::DateTime,
+    /// Heure d'enregistrement par le serveur (expiration automatique, index TTL).
+    pub updated_at: bson::DateTime,
+}
 
 /// Position GPS du livreur, en degrés décimaux (WGS 84).
 ///
