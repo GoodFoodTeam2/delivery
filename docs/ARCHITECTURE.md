@@ -159,19 +159,23 @@ MongoDB (outbox `delivery_events`, `src/deliveries/service.rs`), puis publiés p
 d'événement pour un changement annulé (ENF-01, ENF-11). La Commande doit encore consommer cet
 événement (proposition : `delivered` → commande `completed`).
 
-### Authentification (provisoire)
+### Authentification
 
-Comme la Commande, en attendant la méthode retenue par le service Auth : JWT RS256 vérifié
-avec `AUTH_JWT_PUBLIC_KEY`, `sub` = UUID de l'utilisateur, `role` parmi `client`,
-`franchisee`, `admin` et `courier` (supposé : le profil livreur n'existe pas encore côté
-Auth). Le restaurant du franchisé est lu dans le claim `restaurant_id` (UUID), nom retenu par
-le service Auth (SCRUM-93) ; un jeton de franchisé sans ce claim est refusé.
+Jetons du service Auth (dépôt `auth`, `TokenService`), comme le Reporting et Kong :
 
-Écarts restants avec le service Auth (dépôt `auth`, à aligner) : il signe en HS256 (secret
-partagé) alors que la Livraison et la Commande attendent du RS256 avec une clé publique ; ses
-rôles s'écrivent `Client`, `Franchise`, `Admin`, `InternalService` ; il n'a pas de rôle
-livreur ; il ajoute `iss` / `aud`, que la Livraison ne vérifie pas encore. La Commande, de son
-côté, attend encore une liste `restaurantIds`.
+| Élément | Valeur |
+| ------- | ------ |
+| Signature | HS256, clé partagée `JWT_SIGNING_KEY` (même valeur que dans l'Auth et Kong) ; tout autre algorithme est refusé |
+| Claims vérifiés | `exp` et `nbf` (60 s de tolérance), `iss` = `GoodFood.Auth`, `aud` = `GoodFood.Services` (`JWT_ISSUER`, `JWT_AUDIENCE`) |
+| Utilisateur | `sub` (UUID) |
+| Rôles (`role`) | `Client`, `Franchise` (franchisé), `Admin` ; `Courier` pour le livreur (nom proposé, pas encore dans l'Auth) ; `InternalService` refusé (aucune route) |
+| Franchisé | `restaurant_id` (UUID) obligatoire, sinon jeton refusé |
+
+Kong vérifie déjà le jeton à l'entrée ; la Livraison le vérifie quand même (défense en
+profondeur, appel direct sur le réseau `goodfood`) et applique les droits fins.
+
+Reste à faire côté Auth : créer le rôle livreur, sous le nom `Courier`. D'ici là, aucun vrai
+jeton ne porte ce rôle : les routes du livreur ne sont utilisables qu'avec un jeton de test.
 
 ## Logistique côté franchisé (SCRUM-105)
 

@@ -6,7 +6,7 @@ use axum::extract::Path;
 use axum::http::{Method, Request, StatusCode};
 use axum::routing::get as get_route;
 use chrono::{DateTime, Utc};
-use delivery::auth::AuthVerifier;
+use delivery::auth::{AuthVerifier, DEFAULT_AUDIENCE, DEFAULT_ISSUER};
 use delivery::catalogue::CatalogueClient;
 use delivery::clock::Clock;
 use delivery::config::{DEFAULT_MONGO_DB, DEFAULT_MONGO_URI};
@@ -25,9 +25,9 @@ pub const NOW: &str = "2026-11-18T10:00:00Z";
 pub const RESTAURANT_ID: &str = "0194f3b0-0000-7000-8000-000000000001";
 pub const RESTAURANT_SLUG: &str = "smash-capitole";
 
-/// Paire de clés RSA de test (`tests/fixtures/README.md`).
-const JWT_PRIVATE_KEY: &str = include_str!("../fixtures/jwt-test-private.pem");
-const JWT_PUBLIC_KEY: &str = include_str!("../fixtures/jwt-test-public.pem");
+/// Clé HS256 de test uniquement, sans valeur hors des tests (comme la `JWT_SIGNING_KEY` de
+/// l'Auth : au moins 32 caractères).
+pub const JWT_SIGNING_KEY: &str = "cle-de-test-livraison-0123456789abcdef";
 
 /// URL d'un Catalogue injoignable (port fermé).
 pub const UNREACHABLE_CATALOGUE: &str = "http://127.0.0.1:1";
@@ -44,36 +44,49 @@ fn state(db: Database, catalogue_url: &str, clock: Clock) -> AppState {
         catalogue,
         clock,
         event_bus: EventBusStatus::default(),
-        auth: AuthVerifier::new(Some(JWT_PUBLIC_KEY)).unwrap(),
+        auth: AuthVerifier::new(Some(JWT_SIGNING_KEY), DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap(),
     }
 }
 
-/// Jeton signé avec la clé de test pour l'utilisateur `sub` et le rôle donné
-/// (`client`, `admin`, `courier` ; pour un franchisé, `franchisee_token`).
+/// Jeton du service Auth, signé avec la clé de test, pour l'utilisateur `sub`. `role` : rôle
+/// de la Livraison (`client`, `admin`, `courier`), écrit dans le jeton sous le nom publié par
+/// l'Auth (`Client`, `Admin`, `Courier`) ; pour un franchisé, `franchisee_token`.
 pub fn token(role: &str, sub: &str) -> String {
-    sign(serde_json::json!({
-        "sub": sub,
-        "role": role,
-        "exp": Utc::now().timestamp() + 3600,
-    }))
+    let role = match role {
+        "client" => "Client",
+        "admin" => "Admin",
+        "courier" => "Courier",
+        other => other,
+    };
+    sign(serde_json::json!({ "sub": sub, "role": role }))
 }
 
-/// Jeton d'un franchisé qui a la charge du restaurant donné (claim `restaurant_id`).
+/// Jeton d'un franchisé (rôle `Franchise` de l'Auth) qui a la charge du restaurant donné
+/// (claim `restaurant_id`).
 pub fn franchisee_token(sub: &str, restaurant_id: &str) -> String {
     sign(serde_json::json!({
         "sub": sub,
-        "role": "franchisee",
+        "role": "Franchise",
         "restaurant_id": restaurant_id,
-        "exp": Utc::now().timestamp() + 3600,
     }))
 }
 
-fn sign(claims: serde_json::Value) -> String {
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(JWT_PRIVATE_KEY.as_bytes()).unwrap();
+/// Signe en HS256 comme l'Auth : émetteur, audience et validité d'une heure ajoutés.
+fn sign(mut claims: serde_json::Value) -> String {
+    let now = Utc::now().timestamp();
+    claims["iss"] = DEFAULT_ISSUER.into();
+    claims["aud"] = DEFAULT_AUDIENCE.into();
+    claims["nbf"] = (now - 10).into();
+    claims["exp"] = (now + 3600).into();
+    sign_exactly(&claims)
+}
+
+/// Signe en HS256 avec la clé de test les claims donnés, sans rien ajouter.
+pub fn sign_exactly(claims: &serde_json::Value) -> String {
     jsonwebtoken::encode(
-        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
-        &claims,
-        &key,
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        claims,
+        &jsonwebtoken::EncodingKey::from_secret(JWT_SIGNING_KEY.as_bytes()).unwrap(),
     )
     .unwrap()
 }
