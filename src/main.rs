@@ -53,10 +53,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %err, "index des positions des livreurs non créé");
     }
 
-    let auth = AuthVerifier::new(config.auth_jwt_public_key.as_deref())?;
+    let auth = AuthVerifier::new(
+        config.jwt_signing_key.as_deref(),
+        &config.jwt_issuer,
+        &config.jwt_audience,
+    )?;
     if !auth.is_configured() {
         tracing::warn!(
-            "AUTH_JWT_PUBLIC_KEY absente : les routes authentifiées refuseront toutes les requêtes (401)"
+            "JWT_SIGNING_KEY absente : les routes authentifiées refuseront toutes les requêtes (401)"
         );
     }
 

@@ -115,14 +115,17 @@ En bref :
   (ex. `src/slots/rules.rs`) ; les routes lisent l'heure avec `state.clock.now()`, figée dans
   les tests (`Clock::Fixed`). Heures stockées et échangées en UTC, affichées dans le fuseau
   du restaurant (`chrono-tz`).
-- Authentification provisoire (`src/auth.rs`) : JWT RS256 vérifié avec `AUTH_JWT_PUBLIC_KEY`,
-  comme la Commande. Une route authentifiée prend un extracteur `AuthenticatedUser` ; les
+- Authentification (`src/auth.rs`) : jetons du service Auth, JWT HS256 vérifié avec la clé
+  partagée `JWT_SIGNING_KEY` (plus `iss`, `aud`, `exp`, `nbf`) ; rôles `Client`, `Franchise`,
+  `Admin` et `Courier` (nom proposé, pas encore dans l'Auth). Une route authentifiée prend un
+  extracteur `AuthenticatedUser` ; les
   règles d'accès sont des fonctions pures (`src/deliveries/access.rs`). Une ressource d'un
   autre client renvoie `404`, pas `403`. Le franchisé est limité au restaurant du claim
   `restaurant_id`, le livreur aux livraisons qui lui sont affectées. Routes d'administration
   (franchisé, administrateur) sous `/v1/back-office/...` (`src/deliveries/back_office.rs`).
   Tests : `common::token(role, sub)` et `common::franchisee_token(sub, restaurant_id)`, signés
-  avec la clé de test de `tests/fixtures/`.
+  avec la clé de test `common::JWT_SIGNING_KEY` ; `common::sign_exactly` pour un jeton
+  sur mesure.
 - Erreurs des routes : `ApiError` (`src/error.rs`), au format des services NestJS
   (`statusCode`, `message`, `error`). Messages en français.
 - Appels aux autres services : un client par service (`src/catalogue.rs`), qui distingue

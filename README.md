@@ -152,12 +152,14 @@ indisponible. `startsAt` est la valeur à transmettre à la commande.
 
 ### Authentification
 
-**Provisoire**, comme la Commande, en attendant la méthode retenue par le service Auth :
-`Authorization: Bearer <JWT>` signé en RS256 et vérifié avec `AUTH_JWT_PUBLIC_KEY`. Le jeton
-porte `sub` (UUID de l'utilisateur), `role` (`client`, `franchisee`, `admin` ou `courier`,
-ce dernier supposé) et, pour un franchisé, `restaurant_id` (UUID de son restaurant, nom du
-claim publié par le service Auth ; un jeton de franchisé sans ce claim est refusé). Sans clé
-configurée, ces routes répondent `401`.
+Jetons du service Auth : `Authorization: Bearer <JWT>` signé en **HS256** avec la clé
+partagée `JWT_SIGNING_KEY` (même valeur que dans l'Auth et Kong). Vérifiés : signature,
+`exp`, `nbf`, `iss` (`GoodFood.Auth`) et `aud` (`GoodFood.Services`). Le jeton porte `sub`
+(UUID de l'utilisateur), `role` (`Client`, `Franchise`, `Admin`, ou `Courier`, nom proposé
+pour le livreur, pas encore créé dans l'Auth) et, pour un franchisé, `restaurant_id` (UUID de
+son restaurant ; un jeton de franchisé sans ce claim est refusé). `InternalService` n'a
+aucune route ici. Kong vérifie déjà le jeton ; la Livraison le vérifie aussi et applique les
+droits fins. Sans clé configurée, ces routes répondent `401`.
 
 | Rôle | Consulte | Fait avancer |
 | ---- | -------- | ------------ |
@@ -283,7 +285,9 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `EVENT_BUS_URL`              | `amqp://goodfood:goodfood@localhost:5673/%2f` | URL de RabbitMQ (amqp uniquement, appel interne) |
 | `EVENT_BUS_URL_FROM_DOCKER`  | `amqp://goodfood:goodfood@rabbitmq:5672/%2f` | URL de RabbitMQ utilisée par le conteneur `api` |
 | `EVENT_BUS_EXCHANGE`         | goodfood.events | Exchange commun des événements                       |
-| `AUTH_JWT_PUBLIC_KEY`        | —          | Clé publique RSA (PEM) de vérification des JWT ; `\n` littéraux acceptés (clé sur une ligne). Absente : routes authentifiées en `401` |
+| `JWT_SIGNING_KEY`            | —          | Clé HS256 partagée avec le service Auth (même valeur que son `JWT_SIGNING_KEY`), au moins 32 caractères. Absente : routes authentifiées en `401` |
+| `JWT_ISSUER`                 | GoodFood.Auth | Émetteur attendu des jetons (`iss`) |
+| `JWT_AUDIENCE`               | GoodFood.Services | Audience attendue des jetons (`aud`) |
 | `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | goodfood | Compte RabbitMQ de développement                     |
 | `RABBITMQ_EXPOSED_PORT`      | 5673       | Port AMQP de RabbitMQ sur la machine hôte                  |
 | `RABBITMQ_MANAGEMENT_EXPOSED_PORT` | 15673 | Interface de gestion de RabbitMQ sur la machine hôte     |
@@ -337,7 +341,7 @@ src/                code source Rust
   catalogue.rs      client du Catalogue (horaires, fuseau, temps de préparation)
   clock.rs          horloge, figée dans les tests
   error.rs          format des réponses d'erreur
-  auth.rs           authentification par JWT (provisoire)
+  auth.rs           authentification par les jetons du service Auth (JWT HS256)
   health.rs         route de santé
   openapi.rs        documentation OpenAPI / Swagger UI
   request_log.rs    une ligne de log par requête, avec l'identifiant de requête de Kong
@@ -347,7 +351,6 @@ src/                code source Rust
   events/           événements : reçus de la Commande (format, topologie, traitement, consommateur)
                     et publiés (delivery_events.rs, outbox.rs, relay.rs)
 tests/api/          tests d'intégration (appellent app() sans ouvrir de port)
-tests/fixtures/     clés RSA de test (JWT), sans valeur hors des tests
 docs/               documentation projet (architecture, événements)
 .github/            pipeline CI
 Dockerfile          images development / production

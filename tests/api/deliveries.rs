@@ -288,6 +288,39 @@ async fn reading_requires_a_valid_token() {
 }
 
 #[tokio::test]
+async fn only_tokens_of_the_auth_service_are_accepted() {
+    let api = TestApi::with_delivery(DeliveryStatus::Scheduled).await;
+    let uri = format!("/v1/deliveries/{}", api.delivery.id);
+    let now = Utc::now().timestamp();
+    let valid = json!({
+        "sub": CUSTOMER_ID,
+        "role": "Client",
+        "iss": "GoodFood.Auth",
+        "aud": "GoodFood.Services",
+        "exp": now + 3600,
+    });
+
+    let (status, _) = api.get(&uri, Some(&common::sign_exactly(&valid))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    for (claim, value) in [
+        ("iss", json!("Autre.Emetteur")),
+        ("aud", json!("Autre.Audience")),
+        ("exp", json!(now - 3600)),
+        // Rôle des appels entre services, et ancien nom provisoire : sans accès.
+        ("role", json!("InternalService")),
+        ("role", json!("client")),
+    ] {
+        let mut claims = valid.clone();
+        claims[claim] = value.clone();
+        let (status, _) = api.get(&uri, Some(&common::sign_exactly(&claims))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{claim} = {value}");
+    }
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
 async fn unknown_delivery_or_order_is_not_found() {
     let api = TestApi::with_delivery(DeliveryStatus::Scheduled).await;
 

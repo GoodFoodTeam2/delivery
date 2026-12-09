@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use reqwest::Url;
 
+use crate::auth::{DEFAULT_AUDIENCE, DEFAULT_ISSUER};
+
 /// Port d'écoute par défaut. 3000 et 3001 sont pris par le Catalogue et la Commande.
 pub const DEFAULT_PORT: u16 = 3002;
 
@@ -48,10 +50,14 @@ pub struct Config {
     pub event_bus_url: String,
     /// Exchange des événements (variable `EVENT_BUS_EXCHANGE`).
     pub event_bus_exchange: String,
-    /// Clé publique RSA (PEM) de vérification des JWT (variable `AUTH_JWT_PUBLIC_KEY`).
-    /// Les `\n` littéraux (clé sur une ligne dans `.env`) sont remplacés par des retours à
-    /// la ligne. Absente : les routes authentifiées répondent 401.
-    pub auth_jwt_public_key: Option<String>,
+    /// Clé HS256 partagée avec le service Auth pour vérifier les JWT (variable
+    /// `JWT_SIGNING_KEY`, même valeur que dans l'Auth et Kong). Secret : ne jamais la
+    /// journaliser. Absente : les routes authentifiées répondent 401.
+    pub jwt_signing_key: Option<String>,
+    /// Émetteur attendu des jetons (variable `JWT_ISSUER`).
+    pub jwt_issuer: String,
+    /// Audience attendue des jetons (variable `JWT_AUDIENCE`).
+    pub jwt_audience: String,
 }
 
 /// Erreur de lecture de la configuration.
@@ -160,9 +166,9 @@ impl Config {
             });
         }
 
-        let auth_jwt_public_key = lookup("AUTH_JWT_PUBLIC_KEY")
-            .filter(|key| !key.trim().is_empty())
-            .map(|key| key.replace("\\n", "\n"));
+        let jwt_signing_key = lookup("JWT_SIGNING_KEY").filter(|key| !key.trim().is_empty());
+        let jwt_issuer = lookup("JWT_ISSUER").unwrap_or_else(|| DEFAULT_ISSUER.to_string());
+        let jwt_audience = lookup("JWT_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.to_string());
 
         Ok(Self {
             port,
@@ -172,7 +178,9 @@ impl Config {
             catalogue_timeout: Duration::from_millis(catalogue_timeout_ms),
             event_bus_url,
             event_bus_exchange,
-            auth_jwt_public_key,
+            jwt_signing_key,
+            jwt_issuer,
+            jwt_audience,
         })
     }
 
@@ -194,9 +202,11 @@ impl fmt::Debug for Config {
             .field("event_bus_url", &"<masqué>")
             .field("event_bus_exchange", &self.event_bus_exchange)
             .field(
-                "auth_jwt_public_key",
-                &self.auth_jwt_public_key.as_ref().map(|_| "<définie>"),
+                "jwt_signing_key",
+                &self.jwt_signing_key.as_ref().map(|_| "<masquée>"),
             )
+            .field("jwt_issuer", &self.jwt_issuer)
+            .field("jwt_audience", &self.jwt_audience)
             .finish()
     }
 }
@@ -227,22 +237,37 @@ mod tests {
         assert_eq!(config.catalogue_timeout, Duration::from_millis(3000));
         assert_eq!(config.event_bus_url, DEFAULT_EVENT_BUS_URL);
         assert_eq!(config.event_bus_exchange, "goodfood.events");
-        assert_eq!(config.auth_jwt_public_key, None);
+        assert_eq!(config.jwt_signing_key, None);
+        assert_eq!(config.jwt_issuer, "GoodFood.Auth");
+        assert_eq!(config.jwt_audience, "GoodFood.Services");
     }
 
     #[test]
-    fn reads_public_key_written_on_one_line() {
-        let config = Config::from_lookup(lookup_from(&[(
-            "AUTH_JWT_PUBLIC_KEY",
-            "-----BEGIN PUBLIC KEY-----\\nAAAA\\n-----END PUBLIC KEY-----",
-        )]))
+    fn reads_jwt_settings() {
+        let config = Config::from_lookup(lookup_from(&[
+            ("JWT_SIGNING_KEY", "cle-de-test-livraison-0123456789abcdef"),
+            ("JWT_ISSUER", "Autre.Auth"),
+            ("JWT_AUDIENCE", "Autres.Services"),
+        ]))
         .unwrap();
         assert_eq!(
-            config.auth_jwt_public_key.as_deref(),
-            Some("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----")
+            config.jwt_signing_key.as_deref(),
+            Some("cle-de-test-livraison-0123456789abcdef")
         );
-        let empty = Config::from_lookup(lookup_from(&[("AUTH_JWT_PUBLIC_KEY", " ")])).unwrap();
-        assert_eq!(empty.auth_jwt_public_key, None);
+        assert_eq!(config.jwt_issuer, "Autre.Auth");
+        assert_eq!(config.jwt_audience, "Autres.Services");
+        let empty = Config::from_lookup(lookup_from(&[("JWT_SIGNING_KEY", " ")])).unwrap();
+        assert_eq!(empty.jwt_signing_key, None);
+    }
+
+    #[test]
+    fn debug_output_hides_the_signing_key() {
+        let config = Config::from_lookup(lookup_from(&[(
+            "JWT_SIGNING_KEY",
+            "cle-de-test-livraison-0123456789abcdef",
+        )]))
+        .unwrap();
+        assert!(!format!("{config:?}").contains("cle-de-test"));
     }
 
     #[test]

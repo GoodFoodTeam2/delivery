@@ -14,7 +14,10 @@ services:
       CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
       EVENT_BUS_URL: ${EVENT_BUS_URL_FROM_DOCKER:-amqp://goodfood:goodfood@rabbitmq:5672/%2f}
       EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
-      AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY:-}
+      # Clé HS256 partagée avec le service Auth (même valeur que son JWT_SIGNING_KEY).
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
+      JWT_ISSUER: ${JWT_ISSUER:-GoodFood.Auth}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-GoodFood.Services}
     # Accès au Catalogue lancé sur la machine hôte (docker compose du dépôt catalogue)
     extra_hosts:
       - 'host.docker.internal:host-gateway'
