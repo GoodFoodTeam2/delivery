@@ -291,7 +291,8 @@ Si RabbitMQ ne répond pas, le service démarre et réessaie de s'y connecter en
 Les créneaux dépendent des horaires des restaurants, lus dans le **Catalogue**
 (dépôt `GoodFoodTeam2/catalogue`). Pour des données réelles, lancer le Catalogue sur la même
 machine (`docker compose watch` puis `docker compose exec api npm run seed` dans son dépôt) :
-la Livraison le joint sur `localhost:3000`, ou `host.docker.internal:3000` depuis Docker.
+la Livraison le joint sur `localhost:3000`, ou `catalogue:3000` depuis Docker (réseau partagé
+`goodfood`, où le Catalogue a l'alias `catalogue`).
 `Ctrl+C` (ou `SIGTERM`, envoyé par Docker) arrête le serveur proprement.
 
 ## Variables d'environnement
@@ -309,7 +310,7 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `MONGO_EXPOSED_PORT`         | 27019      | Port MongoDB exposé sur la machine hôte                    |
 | `MONGO_EXPRESS_EXPOSED_PORT` | 8083       | Port de Mongo Express sur la machine hôte                  |
 | `CATALOGUE_URL`              | `http://localhost:3000` | URL du Catalogue (http uniquement, appel interne)  |
-| `CATALOGUE_URL_FROM_DOCKER`  | `http://host.docker.internal:3000` | URL du Catalogue utilisée par le conteneur `api` |
+| `CATALOGUE_URL_FROM_DOCKER`  | `http://catalogue:3000` | URL du Catalogue utilisée par le conteneur `api` |
 | `CATALOGUE_TIMEOUT_MS`       | 3000       | Délai maximal d'un appel au Catalogue                      |
 | `EVENT_BUS_URL`              | `amqp://goodfood:goodfood@localhost:5673/%2f` | URL de RabbitMQ (amqp uniquement, appel interne) |
 | `EVENT_BUS_URL_FROM_DOCKER`  | `amqp://goodfood:goodfood@rabbitmq:5672/%2f` | URL de RabbitMQ utilisée par le conteneur `api` |

@@ -179,7 +179,7 @@ En bref :
   `localhost:27019` (`directConnection=true`). API sur `localhost:3002`, Mongo Express sur
   `localhost:8083`, RabbitMQ sur `rabbitmq:5672` / `localhost:5673` (gestion : `localhost:15673`).
 - Le Catalogue (horaires des restaurants) se lance depuis son dépôt ; la Livraison le joint
-  sur `localhost:3000`, ou `host.docker.internal:3000` depuis Docker.
+  sur `localhost:3000`, ou `catalogue:3000` depuis Docker (réseau `goodfood`).
 - L'API rejoint le réseau Docker partagé `goodfood` sous l'alias `delivery` : Kong (dépôt
   `GoodFoodTeam2/gateway`) l'expose sur `localhost:8000/delivery/v1/...` (préfixe retiré).
   Ne pas renommer l'alias ni le réseau sans mettre à jour `kong.yml`.
