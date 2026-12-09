@@ -1,15 +1,16 @@
 //! Statuts d'une livraison et transitions autorisées (SCRUM-103, SCRUM-104).
 //!
 //! ```text
-//! pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─▶ delivered
-//!        │                    │             │                └──────▶ failed
+//! pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ ready ─▶ in_delivery ─▶ delivered
+//!        │                    │             │                       └──────▶ failed
 //!        └──── cancelled ◀────┴─────────────┘
 //! ```
 //!
 //! - Événements de la Commande : `paid` (planifiée), `preparing` (en préparation),
-//!   `cancelled` (annulée, impossible une fois le livreur parti).
-//! - Route de statut (`POST /v1/deliveries/{id}/status`) : en préparation, en cours, livrée,
-//!   échec.
+//!   `completed` (préparation terminée : commande prête), `cancelled` (annulée, impossible
+//!   une fois la commande prête, comme dans la Commande).
+//! - Route de statut (`POST /v1/deliveries/{id}/status`) : en préparation, en cours (depuis
+//!   `ready` seulement), livrée, échec.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -25,6 +26,8 @@ pub enum DeliveryStatus {
     Scheduled,
     /// Commande en préparation au restaurant.
     Preparing,
+    /// Commande prête au restaurant : elle attend son livreur (récupérable).
+    Ready,
     /// Commande récupérée, livreur en route.
     InDelivery,
     /// Commande remise au client.
@@ -42,6 +45,7 @@ impl DeliveryStatus {
             DeliveryStatus::PendingPayment => "pending_payment",
             DeliveryStatus::Scheduled => "scheduled",
             DeliveryStatus::Preparing => "preparing",
+            DeliveryStatus::Ready => "ready",
             DeliveryStatus::InDelivery => "in_delivery",
             DeliveryStatus::Delivered => "delivered",
             DeliveryStatus::Failed => "failed",
@@ -50,16 +54,20 @@ impl DeliveryStatus {
     }
 
     /// Statut de livraison correspondant à un nouveau statut de commande, s'il y en a un.
-    /// `completed` est la conséquence de la livraison côté Commande : sans effet ici.
+    /// `completed` : le franchisé a terminé la préparation, la commande est prête.
     pub fn for_order_status(order_status: OrderStatus) -> Option<DeliveryStatus> {
         match order_status {
             OrderStatus::Paid => Some(DeliveryStatus::Scheduled),
             OrderStatus::Preparing => Some(DeliveryStatus::Preparing),
+            OrderStatus::Completed => Some(DeliveryStatus::Ready),
             OrderStatus::Cancelled => Some(DeliveryStatus::Cancelled),
-            OrderStatus::Created | OrderStatus::Completed | OrderStatus::Unknown => None,
+            OrderStatus::Created | OrderStatus::Unknown => None,
         }
     }
 
+    /// Transition autorisée ? Une commande ne part qu'une fois prête (`ready`).
+    /// `scheduled → ready` couvre un événement `preparing` reçu après `completed` (message
+    /// remis en file) : la livraison ne reste pas bloquée en préparation.
     pub fn can_become(self, next: DeliveryStatus) -> bool {
         use DeliveryStatus::*;
         matches!(
@@ -67,9 +75,11 @@ impl DeliveryStatus {
             (PendingPayment, Scheduled)
                 | (PendingPayment, Cancelled)
                 | (Scheduled, Preparing)
+                | (Scheduled, Ready)
                 | (Scheduled, Cancelled)
-                | (Preparing, InDelivery)
+                | (Preparing, Ready)
                 | (Preparing, Cancelled)
+                | (Ready, InDelivery)
                 | (InDelivery, Delivered)
                 | (InDelivery, Failed)
         )
@@ -152,10 +162,11 @@ fn to(current: DeliveryStatus, next: DeliveryStatus) -> Transition {
 mod tests {
     use super::*;
 
-    const ALL: [DeliveryStatus; 7] = [
+    const ALL: [DeliveryStatus; 8] = [
         DeliveryStatus::PendingPayment,
         DeliveryStatus::Scheduled,
         DeliveryStatus::Preparing,
+        DeliveryStatus::Ready,
         DeliveryStatus::InDelivery,
         DeliveryStatus::Delivered,
         DeliveryStatus::Failed,
@@ -179,6 +190,44 @@ mod tests {
     }
 
     #[test]
+    fn completed_order_makes_the_delivery_ready() {
+        assert_eq!(
+            transition(DeliveryStatus::Preparing, OrderStatus::Completed),
+            Transition::Apply(DeliveryStatus::Ready)
+        );
+        assert_eq!(
+            transition(DeliveryStatus::Ready, OrderStatus::Completed),
+            Transition::AlreadyDone
+        );
+        // Événement `preparing` remis en file et reçu après `completed`.
+        assert_eq!(
+            transition(DeliveryStatus::Scheduled, OrderStatus::Completed),
+            Transition::Apply(DeliveryStatus::Ready)
+        );
+        assert_eq!(
+            transition(DeliveryStatus::Ready, OrderStatus::Preparing),
+            Transition::NotAllowed {
+                from: DeliveryStatus::Ready,
+                to: DeliveryStatus::Preparing
+            }
+        );
+    }
+
+    #[test]
+    fn completed_order_cannot_be_ready_before_payment_or_after_departure() {
+        for current in [
+            DeliveryStatus::PendingPayment,
+            DeliveryStatus::InDelivery,
+            DeliveryStatus::Cancelled,
+        ] {
+            assert!(matches!(
+                transition(current, OrderStatus::Completed),
+                Transition::NotAllowed { .. }
+            ));
+        }
+    }
+
+    #[test]
     fn cancellation_is_allowed_until_the_courier_leaves() {
         for current in [
             DeliveryStatus::PendingPayment,
@@ -190,13 +239,15 @@ mod tests {
                 Transition::Apply(DeliveryStatus::Cancelled)
             );
         }
-        assert_eq!(
-            transition(DeliveryStatus::InDelivery, OrderStatus::Cancelled),
-            Transition::NotAllowed {
-                from: DeliveryStatus::InDelivery,
-                to: DeliveryStatus::Cancelled
-            }
-        );
+        for current in [DeliveryStatus::Ready, DeliveryStatus::InDelivery] {
+            assert_eq!(
+                transition(current, OrderStatus::Cancelled),
+                Transition::NotAllowed {
+                    from: current,
+                    to: DeliveryStatus::Cancelled
+                }
+            );
+        }
     }
 
     #[test]
@@ -217,11 +268,7 @@ mod tests {
 
     #[test]
     fn other_order_statuses_are_ignored() {
-        for status in [
-            OrderStatus::Created,
-            OrderStatus::Completed,
-            OrderStatus::Unknown,
-        ] {
+        for status in [OrderStatus::Created, OrderStatus::Unknown] {
             assert_eq!(
                 transition(DeliveryStatus::Scheduled, status),
                 Transition::Ignored
@@ -255,7 +302,7 @@ mod tests {
     fn full_round_through_the_status_route() {
         let steps = [
             (DeliveryStatus::Scheduled, ManualStatus::Preparing),
-            (DeliveryStatus::Preparing, ManualStatus::InDelivery),
+            (DeliveryStatus::Ready, ManualStatus::InDelivery),
             (DeliveryStatus::InDelivery, ManualStatus::Delivered),
         ];
         for (current, target) in steps {
@@ -275,6 +322,8 @@ mod tests {
         let refused = [
             (DeliveryStatus::PendingPayment, ManualStatus::Preparing),
             (DeliveryStatus::Scheduled, ManualStatus::InDelivery),
+            (DeliveryStatus::Preparing, ManualStatus::InDelivery),
+            (DeliveryStatus::Ready, ManualStatus::Preparing),
             (DeliveryStatus::Scheduled, ManualStatus::Delivered),
             (DeliveryStatus::Preparing, ManualStatus::Failed),
             (DeliveryStatus::Delivered, ManualStatus::Failed),
@@ -325,7 +374,13 @@ mod tests {
 
     #[test]
     fn manual_status_rejects_statuses_owned_by_the_order() {
-        for value in ["scheduled", "cancelled", "pending_payment", "inconnu"] {
+        for value in [
+            "scheduled",
+            "ready",
+            "cancelled",
+            "pending_payment",
+            "inconnu",
+        ] {
             assert!(serde_json::from_value::<ManualStatus>(value.into()).is_err());
         }
         assert_eq!(

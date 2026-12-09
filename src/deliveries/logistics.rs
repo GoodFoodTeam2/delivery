@@ -9,16 +9,20 @@ use crate::slots::rules::SLOT_MINUTES;
 
 /// Statuts d'une livraison qui doit encore partir ou arriver : seules celles-ci peuvent être
 /// en retard au moment présent.
-pub const ACTIVE_STATUSES: [DeliveryStatus; 3] = [
+pub const ACTIVE_STATUSES: [DeliveryStatus; 4] = [
     DeliveryStatus::Scheduled,
     DeliveryStatus::Preparing,
+    DeliveryStatus::Ready,
     DeliveryStatus::InDelivery,
 ];
 
 /// Statuts dans lesquels le franchisé peut affecter (ou retirer) un livreur : la commande est
 /// payée et le livreur n'est pas encore parti.
-pub const ASSIGNABLE_STATUSES: [DeliveryStatus; 2] =
-    [DeliveryStatus::Scheduled, DeliveryStatus::Preparing];
+pub const ASSIGNABLE_STATUSES: [DeliveryStatus; 3] = [
+    DeliveryStatus::Scheduled,
+    DeliveryStatus::Preparing,
+    DeliveryStatus::Ready,
+];
 
 /// Taille de page par défaut et maximale de la liste (comme la Commande).
 pub const DEFAULT_PAGE_SIZE: u32 = 20;
@@ -37,13 +41,16 @@ pub fn late_if_scheduled_before(now: DateTime<Utc>) -> DateTime<Utc> {
 
 /// Retard d'une livraison à `now`, ou `None` si elle est à l'heure.
 ///
-/// - Planifiée, en préparation ou en cours : en retard dès que la fin de son créneau est
+/// - Planifiée, en préparation, prête ou en cours : en retard dès que la fin de son créneau est
 ///   passée (retard qui grandit tant qu'elle n'est pas livrée).
 /// - Livrée : en retard si elle a été livrée après la fin de son créneau (retard figé).
 /// - En attente de paiement, en échec ou annulée : pas de retard (l'échec a sa raison).
 pub fn delay(delivery: &Delivery, now: DateTime<Utc>) -> Option<TimeDelta> {
     let reference = match delivery.status {
-        DeliveryStatus::Scheduled | DeliveryStatus::Preparing | DeliveryStatus::InDelivery => now,
+        DeliveryStatus::Scheduled
+        | DeliveryStatus::Preparing
+        | DeliveryStatus::Ready
+        | DeliveryStatus::InDelivery => now,
         DeliveryStatus::Delivered => delivery.reached_at(DeliveryStatus::Delivered)?,
         DeliveryStatus::PendingPayment | DeliveryStatus::Failed | DeliveryStatus::Cancelled => {
             return None;
@@ -243,6 +250,7 @@ mod tests {
     fn courier_is_assigned_only_before_departure() {
         assert!(is_assignable(DeliveryStatus::Scheduled));
         assert!(is_assignable(DeliveryStatus::Preparing));
+        assert!(is_assignable(DeliveryStatus::Ready));
         for status in [
             DeliveryStatus::PendingPayment,
             DeliveryStatus::InDelivery,

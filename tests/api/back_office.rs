@@ -382,7 +382,7 @@ async fn invalid_list_parameters_are_refused() {
 
 #[tokio::test]
 async fn franchisee_assigns_a_courier_who_then_delivers() {
-    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Scheduled).await;
+    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Ready).await;
 
     let (status, body) = assign(&api, &franchisee(), COURIER_ID).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -393,8 +393,8 @@ async fn franchisee_assigns_a_courier_who_then_delivers() {
     assert_eq!(stored.courier_id, COURIER_ID);
     assert_eq!(stored.assigned_by, FRANCHISEE_ID);
 
-    // Le livreur affecté fait avancer la livraison jusqu'au bout.
-    for step in ["preparing", "in_delivery", "delivered"] {
+    // Le livreur affecté récupère la commande prête et la livre.
+    for step in ["in_delivery", "delivered"] {
         let (status, body) = api
             .change_status(Some(&courier()), json!({ "status": step }))
             .await;
@@ -407,7 +407,7 @@ async fn franchisee_assigns_a_courier_who_then_delivers() {
 
 #[tokio::test]
 async fn assigning_the_same_courier_twice_has_no_effect_and_another_replaces_them() {
-    let api = TestApi::with_delivery(DeliveryStatus::Preparing).await;
+    let api = TestApi::with_delivery(DeliveryStatus::Ready).await;
     let before = api.stored().await;
 
     let (status, body) = assign(&api, &franchisee(), COURIER_ID).await;
@@ -453,7 +453,7 @@ async fn courier_cannot_be_assigned_once_gone_or_before_payment() {
         assert_eq!(
             body["message"],
             format!(
-                "Affectation impossible pour une livraison au statut {} : seulement planifiée ou en préparation",
+                "Affectation impossible pour une livraison au statut {} : seulement planifiée, en préparation ou prête",
                 status.as_str()
             )
         );

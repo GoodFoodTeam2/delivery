@@ -295,7 +295,7 @@ mod tests {
             list_query("restaurant-1", &late, utc(NOW)),
             doc! {
                 "restaurantId": "restaurant-1",
-                "status": { "$in": ["scheduled", "preparing", "in_delivery"] },
+                "status": { "$in": ["scheduled", "preparing", "ready", "in_delivery"] },
                 "scheduledAt": { "$lt": to_bson(utc("2026-11-18T11:45:00Z")) },
             }
         );
