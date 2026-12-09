@@ -11,6 +11,7 @@ pub mod events;
 pub mod health;
 pub mod openapi;
 pub mod slots;
+pub mod tracking;
 
 use axum::Router;
 use mongodb::Database;

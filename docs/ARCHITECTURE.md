@@ -201,6 +201,42 @@ Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/acce
 - Le livreur est désigné par son UUID dans le service Auth, sans vérification de son
   existence (pas d'annuaire des livreurs pour l'instant).
 
+## Suivi du livreur sur une carte (SCRUM-135, en cours)
+
+Le client suit sa commande sur une carte (maquette `07-Suivie`) : position du livreur mise
+à jour en continu et adresse de livraison, pendant la livraison seulement.
+
+| Sujet | Choix |
+| ----- | ----- |
+| Envoi de la position | Le livreur affecté envoie sa position (latitude, longitude, heure de mesure) pendant la livraison |
+| Consultation | Interrogation régulière par le client (quelques secondes). Diffusion en SSE (change streams MongoDB) possible plus tard, sans état en mémoire |
+| Stockage | Collection `courier_positions` : un document par livraison, dernière position seulement, pas d'historique du trajet (minimisation RGPD, ENF-05) ; index TTL |
+| Fin du suivi | Passage à `delivered` ou `failed` : position supprimée dans la même transaction que le statut |
+| Événements | Positions non publiées sur l'Event Bus : trop fréquentes, aucun autre service n'en a besoin |
+
+Règles, en fonctions pures (`src/tracking/`) :
+
+- **Position** (`model.rs`) : latitude entre −90 et 90, longitude entre −180 et 180 (WGS 84),
+  vérifiées à la désérialisation.
+- **Accès** (`access.rs`) : seul le livreur affecté envoie une position ; seul le client de
+  la commande suit la livraison. Refus : `404`, comme pour les livraisons.
+- **Fenêtre de suivi** (`rules.rs`) : ouverte seulement en `in_delivery`.
+- **Fraîcheur** (`rules.rs`) : position refusée si elle a plus de 2 minutes ou plus de
+  30 secondes d'avance sur le serveur ; une position plus ancienne que celle enregistrée ne
+  la remplace pas (envoi en retard ou en double).
+- Aucune position dans les logs ni dans les messages d'erreur.
+
+Questions ouvertes, à trancher avec l'équipe :
+
+- **Coordonnées de l'adresse** : l'adresse reçue de la Commande n'a pas de coordonnées.
+  Qui la géocode pour la placer sur la carte (front, Commande, Livraison) ?
+- **Autres rôles** : le franchisé ou l'administrateur doivent-ils voir la position ?
+  Pour l'instant, non (la story ne parle que du client).
+- **Fréquence d'envoi** de l'application mobile : fixe l'âge maximal d'une position
+  (2 minutes, provisoire).
+- **Heure d'arrivée estimée** : sur la maquette, mais hors des critères d'acceptation ;
+  hors périmètre pour l'instant.
+
 ## Exigences non fonctionnelles qui concernent la Livraison
 
 | ENF    | Exigence                          | Impact pour ce service                                        |
