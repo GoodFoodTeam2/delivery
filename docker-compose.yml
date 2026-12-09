@@ -10,7 +10,7 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
       MONGO_DB: ${MONGO_DB:-delivery}
-      CATALOGUE_URL: ${CATALOGUE_URL_FROM_DOCKER:-http://host.docker.internal:3000}
+      CATALOGUE_URL: ${CATALOGUE_URL_FROM_DOCKER:-http://catalogue:3000}
       CATALOGUE_TIMEOUT_MS: ${CATALOGUE_TIMEOUT_MS:-3000}
       EVENT_BUS_URL: ${EVENT_BUS_URL_FROM_DOCKER:-amqp://goodfood:goodfood@rabbitmq:5672/%2f}
       EVENT_BUS_EXCHANGE: ${EVENT_BUS_EXCHANGE:-goodfood.events}
