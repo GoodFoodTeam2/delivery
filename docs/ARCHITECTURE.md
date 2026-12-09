@@ -209,7 +209,7 @@ Le client suit sa commande sur une carte (maquette `07-Suivie`) : position du li
 | Sujet | Choix |
 | ----- | ----- |
 | Envoi de la position | `POST /v1/deliveries/{id}/position` (`latitude`, `longitude`, `recordedAt`) par le livreur affecté, pendant la livraison ; `204`, y compris pour une position dépassée (ignorée) |
-| Consultation | Interrogation régulière par le client (quelques secondes). Diffusion en SSE (change streams MongoDB) possible plus tard, sans état en mémoire |
+| Consultation | `GET /v1/deliveries/{id}/tracking`, interrogé régulièrement (quelques secondes) par le client tant que `trackingOpen` est vrai : statut, `courierPosition` (`latitude`, `longitude`, `recordedAt` ; `null` si suivi fermé ou rien reçu) et adresse de livraison. Réservé au client de la commande (`403` pour un autre rôle, `404` pour un autre client). Diffusion en SSE (change streams MongoDB) possible plus tard, sans état en mémoire |
 | Stockage | Collection `courier_positions` : un document par livraison (`_id` = identifiant de la livraison), dernière position seulement, pas d'historique du trajet (minimisation RGPD, ENF-05). Écriture conditionnelle en une requête (upsert sur `recordedAt` plus ancien) ; index TTL `updatedAt_ttl` (1 h) créé au démarrage, qui supprime les positions abandonnées |
 | Fin du suivi | Passage à `delivered` ou `failed` : position supprimée dans la même transaction que le statut |
 | Événements | Positions non publiées sur l'Event Bus : trop fréquentes, aucun autre service n'en a besoin |

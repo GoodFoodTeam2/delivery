@@ -230,3 +230,168 @@ async fn abandoned_positions_expire() {
     );
     api.cleanup().await;
 }
+
+// --- Suivi par le client : GET /v1/deliveries/{id}/tracking ---
+
+fn customer() -> String {
+    token("client", crate::deliveries::CUSTOMER_ID)
+}
+
+async fn track(api: &TestApi, token: Option<&str>) -> (StatusCode, Value) {
+    let uri = format!("/v1/deliveries/{}/tracking", api.delivery.id);
+    send_json(api.app(), Method::GET, &uri, token, None).await
+}
+
+/// Position restée en base (écrite directement, sans passer par la route).
+async fn insert_position(api: &TestApi) {
+    let at = mongodb::bson::DateTime::from_millis(utc(crate::common::NOW).timestamp_millis());
+    repository::collection(&api.db)
+        .insert_one(CourierPosition {
+            delivery_id: api.delivery.id.clone(),
+            courier_id: COURIER_ID.to_string(),
+            latitude: 43.6045,
+            longitude: 1.444,
+            recorded_at: at,
+            updated_at: at,
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn customer_follows_the_courier_during_the_delivery() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    report(&api, Some(&courier()), position(10, 43.6045)).await;
+
+    let (status, body) = track(&api, Some(&customer())).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["deliveryId"], api.delivery.id.as_str());
+    assert_eq!(body["orderId"], api.delivery.order_id.as_str());
+    assert_eq!(body["status"], "in_delivery");
+    assert_eq!(body["trackingOpen"], true);
+    assert_eq!(body["courierPosition"]["latitude"], 43.6045);
+    assert_eq!(body["courierPosition"]["longitude"], 1.444);
+    assert_eq!(
+        body["courierPosition"]["recordedAt"],
+        "2026-11-18T09:59:50Z"
+    );
+    assert_eq!(body["address"]["line1"], "12 rue de la Paix");
+    assert_eq!(body["address"]["city"], "Toulouse");
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn customer_sees_the_latest_position() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    report(&api, Some(&courier()), position(20, 43.60)).await;
+    report(&api, Some(&courier()), position(10, 43.61)).await;
+
+    let (_, body) = track(&api, Some(&customer())).await;
+
+    assert_eq!(body["courierPosition"]["latitude"], 43.61);
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn no_position_until_the_courier_sends_one() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+
+    let (status, body) = track(&api, Some(&customer())).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["trackingOpen"], true);
+    assert!(body["courierPosition"].is_null());
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn tracking_is_closed_outside_the_delivery() {
+    for delivery_status in [
+        DeliveryStatus::Scheduled,
+        DeliveryStatus::Preparing,
+        DeliveryStatus::Delivered,
+        DeliveryStatus::Failed,
+    ] {
+        let api = TestApi::with_delivery(delivery_status).await;
+        // Position restée en base : jamais montrée une fois le suivi fermé.
+        insert_position(&api).await;
+
+        let (status, body) = track(&api, Some(&customer())).await;
+
+        assert_eq!(status, StatusCode::OK, "{delivery_status:?}");
+        assert_eq!(body["status"], delivery_status.as_str());
+        assert_eq!(body["trackingOpen"], false, "{delivery_status:?}");
+        assert!(body["courierPosition"].is_null(), "{delivery_status:?}");
+        api.cleanup().await;
+    }
+}
+
+#[tokio::test]
+async fn delivered_status_ends_the_tracking() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    report(&api, Some(&courier()), position(10, 43.6045)).await;
+
+    let (status, _) = api
+        .change_status(Some(&courier()), json!({ "status": "delivered" }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = track(&api, Some(&customer())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "delivered");
+    assert_eq!(body["trackingOpen"], false);
+    assert!(body["courierPosition"].is_null());
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn another_customer_cannot_track_the_delivery() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    insert_position(&api).await;
+
+    let (status, body) = track(
+        &api,
+        Some(&token("client", crate::deliveries::OTHER_CUSTOMER_ID)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.get("courierPosition").is_none());
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn only_the_customer_tracks_the_delivery() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+    insert_position(&api).await;
+
+    for token in [
+        courier(),
+        franchisee(),
+        token("admin", "0194f3b0-6666-7000-8000-000000000001"),
+    ] {
+        let (status, body) = track(&api, Some(&token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (status, _) = track(&api, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn tracking_an_unknown_delivery_is_not_found() {
+    let api = TestApi::with_delivery(DeliveryStatus::InDelivery).await;
+
+    let (status, _) = send_json(
+        api.app(),
+        Method::GET,
+        "/v1/deliveries/inconnue/tracking",
+        Some(&customer()),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    api.cleanup().await;
+}
