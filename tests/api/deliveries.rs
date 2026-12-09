@@ -207,9 +207,10 @@ async fn franchisee_or_courier_of_someone_else_cannot_see_the_delivery() {
 }
 
 #[tokio::test]
-async fn courier_sees_an_available_delivery_but_cannot_move_it() {
+async fn courier_neither_reads_nor_moves_an_unassigned_delivery() {
     let api = TestApi::with_unassigned_delivery(DeliveryStatus::Scheduled).await;
 
+    // Adresse et contact du client : seulement pour le livreur affecté (ENF-05).
     let other_courier = token("courier", OTHER_COURIER_ID);
     let (status, body) = api
         .get(
@@ -217,17 +218,19 @@ async fn courier_sees_an_available_delivery_but_cannot_move_it() {
             Some(&other_courier),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body["courierId"].is_null());
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = api
+        .get(
+            &format!("/v1/orders/{}/delivery", api.delivery.order_id),
+            Some(&other_courier),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let (status, body) = api
+    let (status, _) = api
         .change_status(Some(&other_courier), json!({ "status": "preparing" }))
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        body["message"],
-        "Cette livraison n'est pas affectée à ce livreur"
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(api.stored().await.status, DeliveryStatus::Scheduled);
 
     api.cleanup().await;
@@ -256,7 +259,7 @@ async fn franchisee_moves_deliveries_of_own_restaurant_only() {
 
 #[tokio::test]
 async fn delivery_cannot_leave_without_a_courier() {
-    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Preparing).await;
+    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Ready).await;
 
     let (status, body) = api
         .change_status(Some(&franchisee()), json!({ "status": "in_delivery" }))
@@ -266,6 +269,28 @@ async fn delivery_cannot_leave_without_a_courier() {
         body["message"],
         "Aucun livreur affecté : affecter un livreur avant le départ en livraison"
     );
+    assert_eq!(api.stored().await.status, DeliveryStatus::Ready);
+
+    api.cleanup().await;
+}
+
+#[tokio::test]
+async fn delivery_leaves_only_once_the_order_is_ready() {
+    let api = TestApi::with_delivery(DeliveryStatus::Preparing).await;
+
+    let (status, body) = api
+        .change_status(Some(&courier()), json!({ "status": "in_delivery" }))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["message"],
+        "Transition impossible : preparing → in_delivery"
+    );
+    // « Prête » vient de la Commande (`completed`) : pas de la route de statut.
+    let (status, _) = api
+        .change_status(Some(&franchisee()), json!({ "status": "ready" }))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(api.stored().await.status, DeliveryStatus::Preparing);
 
     api.cleanup().await;
@@ -344,9 +369,9 @@ async fn unknown_delivery_or_order_is_not_found() {
 
 #[tokio::test]
 async fn courier_takes_delivery_through_every_step() {
-    let api = TestApi::with_delivery(DeliveryStatus::Scheduled).await;
+    let api = TestApi::with_delivery(DeliveryStatus::Ready).await;
 
-    for step in ["preparing", "in_delivery", "delivered"] {
+    for step in ["in_delivery", "delivered"] {
         let (status, body) = api
             .change_status(Some(&courier()), json!({ "status": step }))
             .await;
@@ -364,7 +389,7 @@ async fn courier_takes_delivery_through_every_step() {
         delivery::deliveries::model::from_bson(last.at),
         common::now()
     );
-    assert_eq!(stored.status_history.len(), 5);
+    assert_eq!(stored.status_history.len(), 4);
 
     api.cleanup().await;
 }

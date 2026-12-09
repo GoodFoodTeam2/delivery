@@ -31,8 +31,7 @@ pub const MIN_SIGNING_KEY_LENGTH: usize = 32;
 /// Rôles reconnus par la Livraison, avec leur nom dans le jeton (`AppRoles` du service Auth).
 ///
 /// `InternalService` (appels entre services) n'a aucune route dans la Livraison : refusé.
-/// `Courier` n'existe pas encore dans l'Auth : **nom proposé** pour le profil livreur, à créer
-/// côté Auth sous ce nom.
+/// `Courier` : livreur (rôle créé dans l'Auth, GoodFoodTeam2/auth#1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum Role {
     Client,

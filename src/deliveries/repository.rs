@@ -7,7 +7,7 @@ use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{IndexOptions, ReturnDocument};
 use mongodb::{ClientSession, Collection, Database, IndexModel};
 
-use crate::deliveries::logistics::{ASSIGNABLE_STATUSES, ListFilter};
+use crate::deliveries::logistics::{ACTIVE_STATUSES, ASSIGNABLE_STATUSES, ListFilter, skip};
 use crate::deliveries::model::{Assignment, Delivery, StatusChange, to_bson};
 use crate::deliveries::status::DeliveryStatus;
 
@@ -49,8 +49,32 @@ pub async fn ensure_indexes(db: &Database) -> mongodb::error::Result<()> {
                 .build(),
         )
         .build();
+    // Commandes disponibles pour les livreurs, par créneau (parcours livreur).
+    let available = IndexModel::builder()
+        .keys(doc! { "status": 1, "scheduledAt": 1 })
+        .options(
+            IndexOptions::builder()
+                .name("status_scheduledAt".to_string())
+                .build(),
+        )
+        .build();
+    // Livraisons d'un livreur (« mes livraisons »).
+    let by_courier = IndexModel::builder()
+        .keys(doc! { "assignment.courierId": 1, "scheduledAt": 1 })
+        .options(
+            IndexOptions::builder()
+                .name("courierId_scheduledAt".to_string())
+                .build(),
+        )
+        .build();
     collection(db)
-        .create_indexes([unique_order, by_customer, by_restaurant])
+        .create_indexes([
+            unique_order,
+            by_customer,
+            by_restaurant,
+            available,
+            by_courier,
+        ])
         .await?;
     Ok(())
 }
@@ -140,18 +164,116 @@ pub async fn list_for_restaurant(
     now: DateTime<Utc>,
 ) -> mongodb::error::Result<Page> {
     let query = list_query(restaurant_id, filter, now);
+    find_page(db, query, filter.page, filter.limit).await
+}
+
+/// Une page des livraisons qui correspondent à `query`, par créneau croissant (puis par
+/// identifiant, pour un ordre stable entre deux pages).
+async fn find_page(
+    db: &Database,
+    query: Document,
+    page: u32,
+    limit: u32,
+) -> mongodb::error::Result<Page> {
     let total = collection(db).count_documents(query.clone()).await?;
     let mut cursor = collection(db)
         .find(query)
         .sort(doc! { "scheduledAt": 1, "_id": 1 })
-        .skip(filter.skip())
-        .limit(i64::from(filter.limit))
+        .skip(skip(page, limit))
+        .limit(i64::from(limit))
         .await?;
     let mut items = Vec::new();
     while let Some(delivery) = cursor.next().await {
         items.push(delivery?);
     }
     Ok(Page { items, total })
+}
+
+/// Commandes disponibles pour les livreurs : prêtes et affectées à personne, de tous les
+/// restaurants ou d'un seul.
+pub async fn list_available(
+    db: &Database,
+    restaurant_id: Option<&str>,
+    page: u32,
+    limit: u32,
+) -> mongodb::error::Result<Page> {
+    find_page(db, available_query(restaurant_id), page, limit).await
+}
+
+/// Filtre MongoDB des commandes disponibles.
+pub fn available_query(restaurant_id: Option<&str>) -> Document {
+    // `assignment: null` couvre aussi les documents écrits avant SCRUM-105, sans ce champ.
+    let mut query = doc! { "status": DeliveryStatus::Ready.as_str(), "assignment": Bson::Null };
+    if let Some(restaurant_id) = restaurant_id {
+        query.insert("restaurantId", restaurant_id);
+    }
+    query
+}
+
+/// Livraisons affectées au livreur qui ne sont pas terminées (à récupérer ou en cours).
+pub async fn list_for_courier(
+    db: &Database,
+    courier_id: &str,
+    page: u32,
+    limit: u32,
+) -> mongodb::error::Result<Page> {
+    find_page(db, courier_query(courier_id), page, limit).await
+}
+
+/// Filtre MongoDB des livraisons en cours d'un livreur.
+pub fn courier_query(courier_id: &str) -> Document {
+    let active: Vec<&str> = ACTIVE_STATUSES
+        .iter()
+        .map(|status| status.as_str())
+        .collect();
+    doc! { "assignment.courierId": courier_id, "status": { "$in": active } }
+}
+
+/// Réserve la livraison pour le livreur de `assignment`, seulement si elle est encore prête
+/// et affectée à personne : de deux livreurs qui réservent en même temps, un seul réussit.
+/// Renvoie la livraison modifiée, ou `None` si elle n'était plus disponible.
+pub async fn claim(
+    db: &Database,
+    delivery_id: &str,
+    assignment: &Assignment,
+    now: DateTime<Utc>,
+) -> mongodb::error::Result<Option<Delivery>> {
+    let filter = doc! {
+        "_id": delivery_id,
+        "status": DeliveryStatus::Ready.as_str(),
+        "assignment": Bson::Null,
+    };
+    let update = doc! {
+        "$set": { "assignment": bson::to_bson(assignment)?, "updatedAt": to_bson(now) },
+    };
+    collection(db)
+        .find_one_and_update(filter, update)
+        .return_document(ReturnDocument::After)
+        .await
+}
+
+/// Retire le livreur `courier_id` de la livraison, seulement s'il y est encore affecté et
+/// n'est pas parti. Renvoie la livraison modifiée, ou `None` sinon.
+pub async fn release(
+    db: &Database,
+    delivery_id: &str,
+    courier_id: &str,
+    now: DateTime<Utc>,
+) -> mongodb::error::Result<Option<Delivery>> {
+    let assignable: Vec<&str> = ASSIGNABLE_STATUSES
+        .iter()
+        .map(|status| status.as_str())
+        .collect();
+    let filter = doc! {
+        "_id": delivery_id,
+        "assignment.courierId": courier_id,
+        "status": { "$in": assignable },
+    };
+    let update = doc! { "$set": { "assignment": Bson::Null, "updatedAt": to_bson(now) } };
+    collection(db)
+        .find_one_and_update(filter, update)
+        .return_document(ReturnDocument::After)
+        .await
 }
 
 /// Filtre MongoDB de la liste des livraisons d'un restaurant.
@@ -286,6 +408,29 @@ mod tests {
     }
 
     #[test]
+    fn available_deliveries_are_ready_without_courier() {
+        assert_eq!(
+            available_query(None),
+            doc! { "status": "ready", "assignment": Bson::Null }
+        );
+        assert_eq!(
+            available_query(Some("restaurant-1")),
+            doc! { "status": "ready", "assignment": Bson::Null, "restaurantId": "restaurant-1" }
+        );
+    }
+
+    #[test]
+    fn courier_deliveries_are_the_unfinished_ones_assigned_to_them() {
+        assert_eq!(
+            courier_query("courier-1"),
+            doc! {
+                "assignment.courierId": "courier-1",
+                "status": { "$in": ["scheduled", "preparing", "ready", "in_delivery"] },
+            }
+        );
+    }
+
+    #[test]
     fn late_deliveries_are_active_with_a_past_slot() {
         let late = ListFilter {
             late: true,
@@ -295,7 +440,7 @@ mod tests {
             list_query("restaurant-1", &late, utc(NOW)),
             doc! {
                 "restaurantId": "restaurant-1",
-                "status": { "$in": ["scheduled", "preparing", "in_delivery"] },
+                "status": { "$in": ["scheduled", "preparing", "ready", "in_delivery"] },
                 "scheduledAt": { "$lt": to_bson(utc("2026-11-18T11:45:00Z")) },
             }
         );

@@ -47,7 +47,7 @@ Principes qui s'appliquent à la Livraison :
   des commandes publié par la Commande et publie ses propres changements d'état
   (pour la Commande, le suivi client et le Reporting).
 - **Authentification déléguée** : comptes et rôles gérés par le service Auth
-  (client, franchisé, administrateur ; le livreur est un profil à ajouter côté Auth).
+  (client, franchisé, administrateur, livreur : rôle `Courier`).
 
 ## Acteurs et parcours
 
@@ -121,8 +121,8 @@ demande faite à la Commande (`delivery.requestedAt`) : [EVENTS.md](EVENTS.md).
 ## Suivi de l'état de la livraison (SCRUM-104)
 
 ```
-pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─▶ delivered
-       │                    │             │                └──────▶ failed
+pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ ready ─▶ in_delivery ─▶ delivered
+       │                    │             │                       └──────▶ failed
        └──── cancelled ◀────┴─────────────┘
 ```
 
@@ -131,19 +131,21 @@ pending_payment ─paid─▶ scheduled ─▶ preparing ─▶ in_delivery ─�
 | `pending_payment` | commande validée, paiement pas encore accepté | `order.created` |
 | `scheduled` | commande payée : livraison planifiée sur le créneau retenu | `order.status_changed` → `paid` |
 | `preparing` | commande en préparation au restaurant | `order.status_changed` → `preparing`, ou route de statut |
-| `in_delivery` | commande récupérée, livreur en route | route de statut |
+| `ready` | commande prête au restaurant, disponible pour les livreurs | `order.status_changed` → `completed` (préparation terminée, déclarée par le franchisé dans la Commande) |
+| `in_delivery` | commande récupérée, livreur en route ; seulement depuis `ready` | route de statut |
 | `delivered` | commande remise au client | route de statut |
 | `failed` | livraison impossible, raison obligatoire | route de statut |
-| `cancelled` | commande annulée, impossible une fois le livreur parti | `order.status_changed` → `cancelled` |
+| `cancelled` | commande annulée, impossible une fois la commande prête (comme dans la Commande) | `order.status_changed` → `cancelled` |
 
 - `delivered`, `failed` et `cancelled` sont finaux. Les transitions sont des fonctions pures
   (`src/deliveries/status.rs`) ; une transition déjà faite est sans effet (rejeu, double clic).
-- `order.status_changed` → `completed` est ignoré : c'est la conséquence de `delivered` côté
-  Commande.
+- `order.status_changed` → `completed` : côté Commande, le franchisé déclare la préparation
+  terminée (`completed` est l'état final de la commande, atteint avant la livraison). La
+  livraison passe alors à `ready`. « Prête » ne se déclare que dans la Commande : la route de
+  statut ne le propose pas, pour que les deux services ne divergent pas.
 - Route de statut `POST /v1/deliveries/{id}/status` : livreur affecté, franchisé du restaurant
   ou administrateur, sans saut d'étape. L'affectation par le franchisé est décrite plus bas
-  (SCRUM-105) ; le parcours livreur complet (liste des commandes disponibles, réservation par
-  le livreur lui-même) reste à faire.
+  (SCRUM-105), la réservation par le livreur lui-même dans « Parcours du livreur ».
 - Chaque étape est horodatée dans `statusHistory` avec son origine (`eventId` de la Commande,
   ou `by` : identifiant de l'utilisateur) et sa raison éventuelle : frise de suivi du client
   et traçabilité (ENF-11).
@@ -157,7 +159,8 @@ Chaque changement de statut est publié sous `delivery.status_changed` (contrat 
 MongoDB (outbox `delivery_events`, `src/deliveries/service.rs`), puis publiés par un relais
 (`src/events/relay.rs`) avec confirmation de RabbitMQ : pas d'événement perdu, pas
 d'événement pour un changement annulé (ENF-01, ENF-11). La Commande doit encore consommer cet
-événement (proposition : `delivered` → commande `completed`).
+événement (proposition révisée dans [EVENTS.md](EVENTS.md) : la commande est déjà `completed`
+quand elle est prête).
 
 ### Authentification
 
@@ -168,14 +171,13 @@ Jetons du service Auth (dépôt `auth`, `TokenService`), comme le Reporting et K
 | Signature | HS256, clé partagée `JWT_SIGNING_KEY` (même valeur que dans l'Auth et Kong) ; tout autre algorithme est refusé |
 | Claims vérifiés | `exp` et `nbf` (60 s de tolérance), `iss` = `GoodFood.Auth`, `aud` = `GoodFood.Services` (`JWT_ISSUER`, `JWT_AUDIENCE`) |
 | Utilisateur | `sub` (UUID) |
-| Rôles (`role`) | `Client`, `Franchise` (franchisé), `Admin` ; `Courier` pour le livreur (nom proposé, pas encore dans l'Auth) ; `InternalService` refusé (aucune route) |
+| Rôles (`role`) | `Client`, `Franchise` (franchisé), `Admin`, `Courier` (livreur, créé dans l'Auth : GoodFoodTeam2/auth#1) ; `InternalService` refusé (aucune route) |
 | Franchisé | `restaurant_id` (UUID) obligatoire, sinon jeton refusé |
 
 Kong vérifie déjà le jeton à l'entrée ; la Livraison le vérifie quand même (défense en
 profondeur, appel direct sur le réseau `goodfood`) et applique les droits fins.
 
-Reste à faire côté Auth : créer le rôle livreur, sous le nom `Courier`. D'ici là, aucun vrai
-jeton ne porte ce rôle : les routes du livreur ne sont utilisables qu'avec un jeton de test.
+Le rôle livreur `Courier` existe dans l'Auth (GoodFoodTeam2/auth#1).
 
 ## Logistique côté franchisé (SCRUM-105)
 
@@ -187,23 +189,62 @@ du restaurant (`403` sinon, comme la Commande).
 | Besoin (critère d'acceptation) | Réponse |
 | ------------------------------ | ------- |
 | Liste par créneau et par statut | `GET …/deliveries` : tri par `scheduledAt`, filtres `status` (répétable), `from` / `to`, `assigned`, `late`, pagination ; index `restaurantId_scheduledAt` |
-| Affectation | `PUT` / `DELETE …/deliveries/{id}/courier` : livreur affecté (`assignment` : `courierId`, `assignedAt`, `assignedBy`), seulement en `scheduled` ou `preparing` (écriture conditionnelle sur le statut) |
-| Mise à jour du statut | route de statut existante, limitée au restaurant du franchisé et au livreur affecté ; départ (`in_delivery`) refusé sans livreur |
+| Affectation | `PUT` / `DELETE …/deliveries/{id}/courier` : livreur affecté (`assignment` : `courierId`, `assignedAt`, `assignedBy`), seulement en `scheduled`, `preparing` ou `ready` (écriture conditionnelle sur le statut) |
+| Mise à jour du statut | route de statut existante, limitée au restaurant du franchisé et au livreur affecté ; départ (`in_delivery`) seulement depuis `ready`, refusé sans livreur |
 | Échecs et retards | `?status=failed` (raison dans `statusHistory`) ; `late` / `delayMinutes` calculés à la lecture et filtre `?late=true` |
 
 Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/access.rs`) :
 
-- **Retard** : livraison planifiée, en préparation ou en cours dont le créneau de 15 minutes
+- **Retard** : livraison planifiée, en préparation, prête ou en cours dont le créneau de 15 minutes
   est terminé ; une livraison livrée garde son retard à la livraison. Calculé à chaque
   lecture avec l'heure courante, jamais stocké.
 - **Affectation** : la commande est payée et le livreur n'est pas parti. Réaffecter remplace
   le livreur ; l'ancien perd l'accès. L'affectation n'est pas un changement de statut : elle
   n'entre pas dans `statusHistory` et n'est pas publiée (à proposer dans le catalogue
   d'événements, SCRUM-110, si le suivi client doit afficher le livreur).
-- **Livreur** : il voit les livraisons qui lui sont affectées et celles qui ne le sont à
-  personne, et ne fait avancer que les siennes.
+- **Livreur** : il ne lit et ne fait avancer que les livraisons qui lui sont affectées (`404`
+  pour les autres) ; les commandes disponibles lui sont montrées par une liste dédiée (voir
+  « Parcours du livreur »).
 - Le livreur est désigné par son UUID dans le service Auth, sans vérification de son
   existence (pas d'annuaire des livreurs pour l'instant).
+
+## Parcours du livreur
+
+Application mobile (preuve de concept : consulter les commandes, en réserver une, la
+livrer). Routes réservées au rôle `Courier`, dans `src/deliveries/courier.rs` ; règles en
+fonctions pures dans `src/deliveries/logistics.rs`.
+
+| Étape (Event Storming) | Réponse |
+| ---------------------- | ------- |
+| Consulte la liste des commandes | `GET /v1/deliveries/available` : commandes `ready` sans livreur, par créneau croissant, filtre facultatif `restaurantId`, pagination ; index `status_scheduledAt` |
+| Sélectionne une commande (« commande disponible ? ») | `POST /v1/deliveries/{id}/claim` : écriture conditionnelle (`status = ready` et `assignment = null`) ; `assignedBy` = le livreur lui-même |
+| Se désiste | `DELETE /v1/deliveries/{id}/claim` tant qu'il n'est pas parti : la commande redevient disponible |
+| Reprend son parcours | `GET /v1/deliveries/mine` : ses livraisons planifiées, en préparation, prêtes ou en cours ; index `courierId_scheduledAt` |
+| Récupère, livre | route de statut (`in_delivery`, `delivered` / `failed`) et envoi de la position (SCRUM-135) |
+
+Règles :
+
+- **Commande disponible** : prête (`ready`) et affectée à personne. Une livraison affectée par
+  le franchisé avant d'être prête n'est pas disponible pour les autres livreurs.
+- **Concurrence** : de deux livreurs qui réservent en même temps, un seul réussit (écriture
+  conditionnelle en une requête) ; l'autre reçoit `409`. Réserver de nouveau sa propre
+  livraison est sans effet (`200`).
+- **Minimisation** (ENF-05) : la liste des commandes disponibles ne montre que le numéro de
+  commande, le restaurant, le créneau, le code postal, la ville et le retard ; adresse
+  complète et contact du client seulement une fois la livraison réservée.
+- **Désistement** : même condition que le retrait par le franchisé (livreur pas encore parti).
+- La réservation, comme l'affectation, n'est pas un changement de statut : ni
+  `statusHistory`, ni événement publié.
+
+Choix provisoires, à revoir avec l'équipe :
+
+- **Pas de limite** au nombre de livraisons réservées par un livreur (preuve de concept). Une
+  limite (une à la fois, par exemple) demanderait un verrou par livreur en base pour tenir
+  face aux réservations simultanées.
+- **Liste nationale**, avec filtre par restaurant : le Catalogue ne publie pas les
+  coordonnées des restaurants, pas de tri par distance pour l'instant.
+- **Kong** : rien à changer, les routes sont sous `/delivery/v1/deliveries/...`, déjà
+  protégé par jeton (tout rôle) ; la Livraison vérifie le rôle.
 
 ## Suivi du livreur sur une carte (SCRUM-135)
 
@@ -224,7 +265,7 @@ Règles, en fonctions pures (`src/tracking/`) :
   vérifiées à la désérialisation.
 - **Accès** (`access.rs`) : seul le livreur affecté envoie une position ; seul le client de
   la commande suit la livraison. Refus comme pour la route de statut : `403` pour un autre
-  rôle ou une livraison à affecter, `404` pour une livraison affectée à un autre livreur.
+  rôle, `404` pour une livraison qui n'est pas affectée à ce livreur.
 - **Statut** : position refusée (`409`) hors de `in_delivery`.
 - **Fenêtre de suivi** (`rules.rs`) : ouverte seulement en `in_delivery`.
 - **Fraîcheur** (`rules.rs`) : position refusée si elle a plus de 2 minutes ou plus de
@@ -262,7 +303,7 @@ Décisions prises, et choix provisoires appliqués en attendant l'équipe :
 | ENF-03 | Temps de réponse maîtrisé         | Suivi et position du livreur servis vite, y compris aux heures de repas |
 | ENF-04 | Scalabilité horizontale           | Aucun état en mémoire, configuration par variables d'environnement |
 | ENF-05 | Sécurisation des données          | Adresses et positions = données personnelles (RGPD) : accès restreint, pas dans les logs |
-| ENF-06 | Authentifications / autorisations | Un client ne suit que ses commandes ; un livreur ne voit que les commandes disponibles ou les siennes ; un franchisé que celles de son restaurant (claim `restaurant_id`) |
+| ENF-06 | Authentifications / autorisations | Un client ne suit que ses commandes ; un livreur ne voit que les commandes disponibles (sans données personnelles) et les siennes ; un franchisé que celles de son restaurant (claim `restaurant_id`) |
 | ENF-07 | Maintenabilité du code            | Code lisible, documenté, testé ; Clippy, fmt et tests en CI   |
 | ENF-11 | Supervision et traçabilité        | Logs structurés, historique horodaté des changements d'état   |
 | ENF-12 | Conformité et RSE                 | Engagement développement durable (logistique de livraison)    |

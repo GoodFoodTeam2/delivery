@@ -167,7 +167,7 @@ pub async fn list_restaurant_deliveries(
 
 /// Affecte un livreur à une livraison du restaurant (ou le remplace).
 ///
-/// Possible tant que le livreur n'est pas parti : livraison planifiée ou en préparation.
+/// Possible tant que le livreur n'est pas parti : livraison planifiée, en préparation ou prête.
 #[utoipa::path(
     put,
     path = "/v1/back-office/restaurants/{restaurantId}/deliveries/{deliveryId}/courier",
@@ -330,7 +330,7 @@ fn check_assignable(delivery: &Delivery) -> Result<(), ApiError> {
         Ok(())
     } else {
         Err(ApiError::conflict(format!(
-            "Affectation impossible pour une livraison au statut {} : seulement planifiée ou en préparation",
+            "Affectation impossible pour une livraison au statut {} : seulement planifiée, en préparation ou prête",
             delivery.status.as_str()
         )))
     }

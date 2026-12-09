@@ -137,8 +137,8 @@ pub async fn get_tracking(
     responses(
         (status = 204, description = "Position enregistrée (ou plus ancienne que la dernière reçue : ignorée)"),
         (status = 401, description = "Jeton absent ou invalide", body = ErrorBody),
-        (status = 403, description = "Pas le rôle livreur, ou livraison non affectée à ce livreur", body = ErrorBody),
-        (status = 404, description = "Livraison introuvable (ou affectée à un autre livreur)", body = ErrorBody),
+        (status = 403, description = "Pas le rôle livreur", body = ErrorBody),
+        (status = 404, description = "Livraison introuvable (ou non affectée à ce livreur)", body = ErrorBody),
         (status = 409, description = "Livraison pas en cours : suivi fermé", body = ErrorBody),
         (status = 422, description = "Coordonnées invalides, position trop ancienne ou dans le futur", body = ErrorBody),
         (status = 503, description = "Base de données indisponible", body = ErrorBody),
@@ -164,7 +164,7 @@ pub async fn report_position(
     })?;
 
     let delivery = find(&state, DeliveryKey::Id(&delivery_id)).await?;
-    // 404 plutôt que 403 : ne pas révéler une livraison affectée à un autre livreur.
+    // 404 plutôt que 403 : ne pas révéler une livraison qui n'est pas affectée à ce livreur.
     if !deliveries::access::can_read(&user, &delivery) {
         return Err(not_found());
     }

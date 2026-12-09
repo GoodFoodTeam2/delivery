@@ -17,13 +17,13 @@ use crate::deliveries::{
     order, other_franchisee, utc,
 };
 
-/// Base propre au test, remplie de livraisons au besoin.
-struct Restaurant {
-    db: Database,
+/// Base propre au test, remplie de livraisons au besoin (aussi utilisée par `courier`).
+pub struct Restaurant {
+    pub db: Database,
 }
 
 impl Restaurant {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let suffix = Uuid::now_v7().simple().to_string();
         let db = common::named_test_database(&format!("delivery_test_{suffix}")).await;
         repository::ensure_indexes(&db).await.unwrap();
@@ -31,7 +31,7 @@ impl Restaurant {
     }
 
     /// Ajoute une livraison du restaurant `restaurant_id` au créneau et au statut donnés.
-    async fn add(
+    pub async fn add(
         &self,
         restaurant_id: &str,
         scheduled_at: &str,
@@ -75,12 +75,12 @@ impl Restaurant {
         .await
     }
 
-    async fn cleanup(self) {
+    pub async fn cleanup(self) {
         self.db.drop().await.unwrap();
     }
 }
 
-fn ids(body: &Value) -> Vec<String> {
+pub fn ids(body: &Value) -> Vec<String> {
     body["items"]
         .as_array()
         .unwrap()
@@ -382,7 +382,7 @@ async fn invalid_list_parameters_are_refused() {
 
 #[tokio::test]
 async fn franchisee_assigns_a_courier_who_then_delivers() {
-    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Scheduled).await;
+    let api = TestApi::with_unassigned_delivery(DeliveryStatus::Ready).await;
 
     let (status, body) = assign(&api, &franchisee(), COURIER_ID).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -393,8 +393,8 @@ async fn franchisee_assigns_a_courier_who_then_delivers() {
     assert_eq!(stored.courier_id, COURIER_ID);
     assert_eq!(stored.assigned_by, FRANCHISEE_ID);
 
-    // Le livreur affecté fait avancer la livraison jusqu'au bout.
-    for step in ["preparing", "in_delivery", "delivered"] {
+    // Le livreur affecté récupère la commande prête et la livre.
+    for step in ["in_delivery", "delivered"] {
         let (status, body) = api
             .change_status(Some(&courier()), json!({ "status": step }))
             .await;
@@ -407,7 +407,7 @@ async fn franchisee_assigns_a_courier_who_then_delivers() {
 
 #[tokio::test]
 async fn assigning_the_same_courier_twice_has_no_effect_and_another_replaces_them() {
-    let api = TestApi::with_delivery(DeliveryStatus::Preparing).await;
+    let api = TestApi::with_delivery(DeliveryStatus::Ready).await;
     let before = api.stored().await;
 
     let (status, body) = assign(&api, &franchisee(), COURIER_ID).await;
@@ -453,7 +453,7 @@ async fn courier_cannot_be_assigned_once_gone_or_before_payment() {
         assert_eq!(
             body["message"],
             format!(
-                "Affectation impossible pour une livraison au statut {} : seulement planifiée ou en préparation",
+                "Affectation impossible pour une livraison au statut {} : seulement planifiée, en préparation ou prête",
                 status.as_str()
             )
         );
@@ -553,11 +553,11 @@ async fn franchisee_removes_the_courier_before_departure() {
     let (status, _) = unassign(&api, &franchisee()).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Le livreur retiré ne peut plus la faire avancer.
+    // Le livreur retiré ne la voit plus et ne peut plus la faire avancer.
     let (status, _) = api
         .change_status(Some(&courier()), json!({ "status": "in_delivery" }))
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     api.cleanup().await;
 }

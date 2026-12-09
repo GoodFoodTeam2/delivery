@@ -2,8 +2,9 @@
 //!
 //! - Client : ses livraisons uniquement.
 //! - Franchisé : les livraisons de son restaurant (claim `restaurant_id` du jeton).
-//! - Livreur : les livraisons qui lui sont affectées, et celles qui ne sont affectées à
-//!   personne (commandes disponibles) en lecture.
+//! - Livreur : les livraisons qui lui sont affectées. Les commandes disponibles (prêtes, sans
+//!   livreur) ne lui sont montrées que par la liste dédiée, sans adresse ni contact du client
+//!   (minimisation, ENF-05) : `deliveries::courier`.
 //! - Administrateur : toutes les livraisons.
 
 use crate::auth::{AuthenticatedUser, Role};
@@ -15,10 +16,7 @@ pub fn can_read(user: &AuthenticatedUser, delivery: &Delivery) -> bool {
     match user.role {
         Role::Client => delivery.customer_id == user.id,
         Role::Franchisee => manages_restaurant(user, &delivery.restaurant_id),
-        Role::Courier => match delivery.courier_id() {
-            None => true,
-            Some(courier_id) => courier_id == user.id,
-        },
+        Role::Courier => delivery.courier_id() == Some(user.id.as_str()),
         Role::Admin => true,
     }
 }
@@ -99,9 +97,10 @@ mod tests {
     }
 
     #[test]
-    fn courier_reads_available_and_own_deliveries() {
+    fn courier_reads_only_own_deliveries() {
         let courier = user(Role::Courier, "courier-1");
-        assert!(can_read(&courier, &delivery()));
+        // Livraison sans livreur : adresse et contact du client cachés au livreur.
+        assert!(!can_read(&courier, &delivery()));
         assert!(can_read(&courier, &assigned_to("courier-1")));
         assert!(!can_read(&courier, &assigned_to("courier-2")));
     }

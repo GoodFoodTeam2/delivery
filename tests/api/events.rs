@@ -347,6 +347,41 @@ async fn order_preparation_moves_delivery_to_preparing() {
 }
 
 #[tokio::test]
+async fn completed_order_makes_delivery_ready_once() {
+    let bus = TestBus::start().await;
+    let order_id = new_id();
+
+    bus.publish("order.created", order_created(&new_id(), &order_id, None))
+        .await;
+    for (from, to) in [("created", "paid"), ("paid", "preparing")] {
+        bus.publish(
+            "order.status_changed",
+            order_status_changed(&new_id(), &order_id, from, to),
+        )
+        .await;
+    }
+    let completed = order_status_changed(&new_id(), &order_id, "preparing", "completed");
+    bus.publish("order.status_changed", completed.clone()).await;
+    // Message rejoué : sans effet.
+    bus.publish("order.status_changed", completed).await;
+    // Les messages sont traités dans l'ordre : quand ce témoin existe, tout est traité.
+    let marker = new_id();
+    bus.publish("order.created", order_created(&new_id(), &marker, None))
+        .await;
+    bus.wait_for_status(&marker, DeliveryStatus::PendingPayment)
+        .await;
+
+    let delivery = bus.delivery(&order_id).await.unwrap();
+    assert_eq!(delivery.status, DeliveryStatus::Ready);
+    // Créée, planifiée, en préparation, prête : une seule étape « prête » malgré le rejeu.
+    assert_eq!(delivery.status_history.len(), 4);
+    assert!(delivery.status_history[3].event_id.is_some());
+    assert_eq!(bus.dead_letter_count().await, 0);
+
+    bus.cleanup().await;
+}
+
+#[tokio::test]
 async fn asap_order_is_scheduled_on_earliest_slot() {
     let bus = TestBus::start().await;
     let order_id = new_id();

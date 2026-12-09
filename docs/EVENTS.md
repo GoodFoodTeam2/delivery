@@ -76,8 +76,9 @@ Effet : la Livraison crée une livraison à l'état `pending_payment` (une seule
 | ---- | ---------------------- |
 | `paid` | `pending_payment` → `scheduled` (planifiée) |
 | `preparing` | `scheduled` → `preparing` (en préparation) |
-| `cancelled` | `pending_payment`, `scheduled` ou `preparing` → `cancelled` ; refusé une fois le livreur parti (`in_delivery`) : log `WARN`, message acquitté |
-| `completed` et autres | aucun : `completed` est la conséquence de la livraison côté Commande |
+| `completed` | `preparing` → `ready` (commande prête : disponible pour les livreurs). Côté Commande, `completed` veut dire « préparation terminée », déclaré par le franchisé. Accepté aussi depuis `scheduled`, si l'événement `preparing` arrive après (remis en file) |
+| `cancelled` | `pending_payment`, `scheduled` ou `preparing` → `cancelled` ; refusé une fois la commande prête ou le livreur parti : log `WARN`, message acquitté (la Commande n'annule plus une commande `completed`) |
+| autres | aucun effet |
 
 Si la livraison n'existe pas encore (création pas encore traitée, ou refusée), le message est
 remis en file ; après 10 essais, il part dans la file d'erreurs.
@@ -127,7 +128,7 @@ pas publiée : elle découle de `order.created`.
 
 | Champ | Description |
 | ----- | ----------- |
-| `from`, `to` | `pending_payment`, `scheduled`, `preparing`, `in_delivery`, `delivered`, `failed` ou `cancelled` |
+| `from`, `to` | `pending_payment`, `scheduled`, `preparing`, `ready`, `in_delivery`, `delivered`, `failed` ou `cancelled` |
 | `changedAt` | Heure du changement (frise de suivi) |
 | `reason` | Raison donnée, obligatoire pour `failed` ; absente sinon |
 
@@ -139,15 +140,19 @@ MongoDB (outbox, collection `delivery_events`) ; un relais les publie ensuite av
 confirmation de RabbitMQ (publisher confirms), dans l'ordre, et réessaie sans limite si
 RabbitMQ est indisponible. Livraison « au moins une fois » : dédoublonner par `id`.
 
+Le Reporting refuse les statuts qu'il ne connaît pas : un nouveau statut de livraison doit
+d'abord être ajouté chez lui (`ready` : dépôt `reporting`, `DeliveryStatuses`).
+
 ### Proposition pour la Commande (SCRUM-104, « mise à jour de la commande »)
 
-La Commande n'a pas encore de consommateur. Proposition, à valider avec elle :
+La Commande n'a pas encore de consommateur. Elle atteint déjà son état final `completed`
+quand le franchisé déclare la préparation terminée, avant la livraison : la proposition
+initiale (`delivered` → commande `completed`) ne tient plus. Proposition, à valider avec elle :
 
 | `to` | Effet proposé sur la commande |
 | ---- | ----------------------------- |
-| `delivered` | `preparing` → `completed` |
-| `failed` | à décider côté Commande (remboursement, réclamation) ; la commande reste en l'état en attendant |
-| `in_delivery`, `preparing`, `scheduled`, `cancelled` | aucun changement de statut ; utile au suivi et au Reporting |
+| `delivered`, `failed` | aucun changement de statut tant que la Commande n'a pas d'état après `completed` ; `failed` pourra déclencher remboursement ou réclamation (à décider côté Commande) |
+| autres | aucun changement de statut ; utile au suivi et au Reporting |
 
 Côté Commande : une file propre (ex. `order.delivery-events`) liée à `goodfood.events` avec la
 clé `delivery.status_changed`, et un traitement idempotent.

@@ -138,7 +138,7 @@ pub struct ChangeStatusRequest {
     responses(
         (status = 200, description = "Livraison", body = DeliveryResponse),
         (status = 401, description = "Jeton absent ou invalide", body = ErrorBody),
-        (status = 404, description = "Livraison introuvable (ou d'un autre client)", body = ErrorBody),
+        (status = 404, description = "Livraison introuvable (ou d'un autre client, ou non affectée à ce livreur)", body = ErrorBody),
         (status = 503, description = "Base de données indisponible", body = ErrorBody),
     )
 )]
@@ -186,8 +186,8 @@ pub async fn get_order_delivery(
     responses(
         (status = 200, description = "Livraison mise à jour (ou déjà dans ce statut)", body = DeliveryResponse),
         (status = 401, description = "Jeton absent ou invalide", body = ErrorBody),
-        (status = 403, description = "Rôle non autorisé (client), ou livraison non affectée à ce livreur", body = ErrorBody),
-        (status = 404, description = "Livraison introuvable (ou d'un autre restaurant pour un franchisé)", body = ErrorBody),
+        (status = 403, description = "Rôle non autorisé (client)", body = ErrorBody),
+        (status = 404, description = "Livraison introuvable (ou d'un autre restaurant pour un franchisé, ou non affectée à ce livreur)", body = ErrorBody),
         (status = 409, description = "Transition impossible depuis le statut actuel, ou départ sans livreur affecté", body = ErrorBody),
         (status = 422, description = "Statut inconnu, raison manquante pour un échec ou trop longue", body = ErrorBody),
         (status = 503, description = "Base de données indisponible", body = ErrorBody),
@@ -215,7 +215,8 @@ pub async fn change_status(
     let key = DeliveryKey::Id(&delivery_id);
     for _ in 0..MAX_CONFLICT_RETRIES {
         let delivery = find(&state, key).await?;
-        // 404 plutôt que 403 : ne pas révéler une livraison d'un autre restaurant.
+        // 404 plutôt que 403 : ne pas révéler une livraison d'un autre restaurant ou
+        // d'un autre livreur.
         if !access::can_read(&user, &delivery) {
             return Err(not_found());
         }

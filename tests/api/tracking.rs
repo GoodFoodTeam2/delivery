@@ -129,7 +129,7 @@ async fn unassigned_delivery_refuses_positions() {
 
     let (status, _) = report(&api, Some(&courier()), position(10, 43.6)).await;
 
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(stored(&api).await.is_none());
     api.cleanup().await;
 }
