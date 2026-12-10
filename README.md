@@ -332,6 +332,7 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `cargo fmt --all`                           | Formater le code                            |
 | `cargo fmt --all --check`                   | Vérifier le formatage sans modifier         |
 | `cargo nextest run`                         | Tests (comme en CI) ; `cargo test` sinon    |
+| `cargo audit`                               | Failles connues des dépendances (RustSec), comme en CI |
 
 Les tests d'intégration ont besoin de MongoDB et de RabbitMQ : lancer
 `docker compose up -d mongo rabbitmq` avant (ou définir `MONGO_URI` et `EVENT_BUS_URL`).

@@ -64,6 +64,7 @@ cargo fmt --all --check
 docker compose up -d mongo rabbitmq   # nécessaires aux tests d'intégration
 cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
 cargo build --release
+cargo audit                  # failles connues des dépendances (cargo install cargo-audit)
 ```
 
 `cargo fmt --all` corrige le formatage automatiquement. Pour installer cargo-nextest :

@@ -45,6 +45,7 @@ En bref :
   docker compose up -d mongo rabbitmq   # nécessaires aux tests d'intégration
   cargo nextest run            # ou cargo test si cargo-nextest n'est pas installé
   cargo build --release
+  cargo audit                  # failles connues des dépendances (cargo install cargo-audit)
   ```
 
   La CI vérifie aussi la compilation avec Rust 1.89 (`rust-version`) : ne pas utiliser de
