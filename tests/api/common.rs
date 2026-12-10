@@ -182,6 +182,30 @@ pub async fn spawn_catalogue(restaurant: serde_json::Value) -> String {
     spawn(router).await
 }
 
+/// En-têtes `X-Kong-Request-Id` reçus par un faux Catalogue (`None` : en-tête absent).
+pub type ReceivedRequestIds = std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>;
+
+/// Comme [`spawn_catalogue`], et garde l'identifiant de requête de Kong de chaque appel.
+pub async fn spawn_recording_catalogue(
+    restaurant: serde_json::Value,
+) -> (String, ReceivedRequestIds) {
+    let received = ReceivedRequestIds::default();
+    let recorded = received.clone();
+    let router = Router::new().route(
+        "/v1/restaurants/{idOrSlug}",
+        get_route(move |headers: axum::http::HeaderMap| {
+            let restaurant = restaurant.clone();
+            let request_id = headers
+                .get("x-kong-request-id")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            recorded.lock().unwrap().push(request_id);
+            async move { axum::Json(restaurant) }
+        }),
+    );
+    (spawn(router).await, received)
+}
+
 /// Lance un faux Catalogue qui répond toujours 500.
 pub async fn spawn_failing_catalogue() -> String {
     let router = Router::new().fallback(|| async { StatusCode::INTERNAL_SERVER_ERROR });

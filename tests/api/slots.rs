@@ -1,5 +1,7 @@
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::json;
+use tower::ServiceExt;
 
 use crate::common::{self, RESTAURANT_ID, RESTAURANT_SLUG};
 
@@ -121,4 +123,34 @@ async fn invalid_catalogue_response_returns_service_unavailable() {
     let (status, _) = common::get(app, &slots_uri(RESTAURANT_ID, "")).await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn forwards_the_kong_request_id_to_the_catalogue() {
+    let (catalogue, received) =
+        common::spawn_recording_catalogue(common::restaurant_fixture()).await;
+    let app = common::app_with_catalogue(&catalogue).await;
+    let request_id = "3c6c2a1e9f0b4d6a8e7f5c4b3a2d1e0f";
+
+    let request = Request::builder()
+        .uri(slots_uri(RESTAURANT_ID, ""))
+        .header("x-kong-request-id", request_id)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Sans Kong (ou valeur illisible) : rien n'est transmis.
+    let request = Request::builder()
+        .uri(slots_uri(RESTAURANT_ID, ""))
+        .header("x-kong-request-id", "id avec espaces")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(
+        *received.lock().unwrap(),
+        vec![Some(request_id.to_owned()), None]
+    );
 }

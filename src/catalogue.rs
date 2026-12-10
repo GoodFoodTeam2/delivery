@@ -9,6 +9,7 @@ use chrono_tz::Tz;
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Deserializer};
 
+use crate::request_log::REQUEST_ID_HEADER;
 use crate::slots::rules::{OpeningPeriod, Schedule};
 
 /// Restaurant tel que renvoyé par le Catalogue (champs utiles uniquement).
@@ -81,16 +82,25 @@ impl CatalogueClient {
     }
 
     /// Restaurant actif, ou `None` s'il est inconnu ou inactif.
+    ///
+    /// `request_id` : identifiant de requête de Kong de la requête en cours, transmis au
+    /// Catalogue dans le même en-tête (`X-Kong-Request-Id`) pour suivre la requête dans ses
+    /// logs (ENF-11). `None` hors d'une requête HTTP (traitement d'un événement).
     pub async fn get_restaurant(
         &self,
         id_or_slug: &str,
+        request_id: Option<&str>,
     ) -> Result<Option<Restaurant>, CatalogueError> {
         let url = self.restaurant_url(id_or_slug);
 
-        let response = self
+        let mut request = self
             .http
             .get(url)
-            .header(reqwest::header::ACCEPT, "application/json")
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(request_id) = request_id {
+            request = request.header(REQUEST_ID_HEADER, request_id);
+        }
+        let response = request
             .send()
             .await
             .map_err(|err| CatalogueError::Unavailable(err.without_url().to_string()))?;
