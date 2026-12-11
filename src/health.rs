@@ -9,6 +9,11 @@ use utoipa::ToSchema;
 
 use crate::{AppState, database};
 
+/// Délai maximal du ping de la base. Le délai de recherche du serveur (2 s) ne couvre pas une
+/// connexion déjà ouverte qui ne répond plus : sans ce délai, la route attendrait ~20 s, bien
+/// au-delà des 2 s que Kong accorde à sa vérification de santé (SCRUM-126).
+pub const DATABASE_PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// État global du service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -56,13 +61,21 @@ pub fn router() -> Router<AppState> {
     )
 )]
 pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
-    let database = match database::ping(&state.db).await {
-        Ok(()) => DependencyStatus::Up,
-        Err(err) => {
-            tracing::warn!(error = %err, "base MongoDB injoignable");
-            DependencyStatus::Down
-        }
-    };
+    let database =
+        match tokio::time::timeout(DATABASE_PING_TIMEOUT, database::ping(&state.db)).await {
+            Ok(Ok(())) => DependencyStatus::Up,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "base MongoDB injoignable");
+                DependencyStatus::Down
+            }
+            Err(_) => {
+                tracing::warn!(
+                    timeout_ms = DATABASE_PING_TIMEOUT.as_millis() as u64,
+                    "base MongoDB sans réponse"
+                );
+                DependencyStatus::Down
+            }
+        };
     let event_bus = if state.event_bus.is_up() {
         DependencyStatus::Up
     } else {

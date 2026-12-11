@@ -254,6 +254,20 @@ Routes réservées au rôle `Courier` (`403` pour les autres rôles).
 Ensuite, le livreur récupère la commande et la livre avec la route de statut
 (`in_delivery`, puis `delivered` ou `failed`) et envoie sa position pendant la livraison.
 
+## Résilience (SCRUM-126)
+
+Kong attend la Livraison 10 s au plus (`504` au-delà) et l'écarte après 3 échecs de
+`GET /v1/health` (une vérification toutes les 5 s, 2 s accordées à chacune).
+
+| Dépendance | Délai | En cas d'échec |
+| ---------- | ----- | -------------- |
+| MongoDB | 2 s pour trouver le serveur ; ping de santé limité à 2 s (une connexion ouverte mais figée répondrait sinon après ~20 s) | `GET /v1/health` répond `503` : Kong écarte la Livraison |
+| Catalogue | 3 s (`CATALOGUE_TIMEOUT_MS`) | erreur de la requête |
+| RabbitMQ | hors requête : outbox et reconnexion | santé `degraded` mais `200` : la Livraison reste joignable |
+
+Arrêt propre sur `SIGTERM` (requêtes en cours terminées). Aucun état en mémoire entre deux
+requêtes (positions des livreurs en base) : plusieurs instances peuvent tourner derrière Kong.
+
 ## Événements de commande
 
 La Livraison reçoit les événements de la Commande sur RabbitMQ (exchange `goodfood.events`,
