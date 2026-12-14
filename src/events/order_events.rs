@@ -1,9 +1,8 @@
 //! Événements publiés par la Commande sur l'Event Bus et consommés par la Livraison.
 //!
-//! Format **provisoire**, aligné sur le code de la Commande
-//! (`order/src/messaging/event-envelope.ts`, `order/src/orders/order-events.ts`) en
-//! attendant le catalogue d'événements commun (SCRUM-110). Seuls les champs utiles à la
-//! Livraison sont lus ; les autres sont ignorés. Contrat détaillé : `docs/EVENTS.md`.
+//! Contrat : catalogue d'événements commun du dépôt `gateway` (`docs/EVENTS.md`,
+//! SCRUM-110). Seuls les champs utiles à la Livraison sont lus ; les autres sont ignorés.
+//! Usage par la Livraison : `docs/EVENTS.md` de ce dépôt.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

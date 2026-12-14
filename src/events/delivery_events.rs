@@ -1,8 +1,8 @@
 //! Événements publiés par la Livraison sur l'Event Bus (SCRUM-104).
 //!
-//! Même enveloppe que la Commande (`order/src/messaging/event-envelope.ts`), clé de routage
-//! égale au type. Format **provisoire** en attendant le catalogue commun (SCRUM-110).
-//! Contrat détaillé : `docs/EVENTS.md`.
+//! Enveloppe et conventions du catalogue d'événements commun du dépôt `gateway`
+//! (`docs/EVENTS.md`, SCRUM-110), clé de routage égale au type. Contrat détaillé :
+//! `docs/EVENTS.md` de ce dépôt.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};

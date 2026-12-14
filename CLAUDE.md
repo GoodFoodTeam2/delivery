@@ -24,9 +24,10 @@ En bref :
   récupérée → en cours de livraison → livrée. Chaque transition vérifie une règle
   (commande disponible ? récupérée ? livrée ?) et produit un événement horodaté.
 - Le service consomme le cycle de vie des commandes publié par le microservice Commande
-  (`GoodFoodTeam2/order`) : contrat provisoire dans [docs/EVENTS.md](docs/EVENTS.md), en
-  attendant les conventions communes (SCRUM-110). Toute évolution du contrat se discute avec
-  la Commande et se documente dans ce fichier avant d'être codée.
+  (`GoodFoodTeam2/order`). Conventions et contrats communs : catalogue d'événements du dépôt
+  `gateway` (`docs/EVENTS.md`, SCRUM-110) ; usage par la Livraison :
+  [docs/EVENTS.md](docs/EVENTS.md). Toute évolution d'un événement se décrit d'abord dans le
+  catalogue commun (PR sur `gateway`), avant d'être codée.
 - Clients via l'API Gateway (Kong) uniquement ; comptes et rôles gérés par le service Auth.
 
 ## Règles de travail
