@@ -201,7 +201,7 @@ Règles, en fonctions pures (`src/deliveries/logistics.rs`, `src/deliveries/acce
 - **Affectation** : la commande est payée et le livreur n'est pas parti. Réaffecter remplace
   le livreur ; l'ancien perd l'accès. L'affectation n'est pas un changement de statut : elle
   n'entre pas dans `statusHistory` et n'est pas publiée (à proposer dans le catalogue
-  d'événements, SCRUM-110, si le suivi client doit afficher le livreur).
+  d'événements commun du dépôt `gateway`, si le suivi client doit afficher le livreur).
 - **Livreur** : il ne lit et ne fait avancer que les livraisons qui lui sont affectées (`404`
   pour les autres) ; les commandes disponibles lui sont montrées par une liste dédiée (voir
   « Parcours du livreur »).

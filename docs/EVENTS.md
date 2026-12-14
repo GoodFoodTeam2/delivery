@@ -2,9 +2,10 @@
 
 Événements de l'Event Bus (RabbitMQ) consommés et publiés par la Livraison.
 
-> ⚠️ **Provisoire.** Le catalogue d'événements commun (SCRUM-110) n'est pas encore défini.
-> La Livraison s'aligne sur le format publié par la Commande (branche
-> `feature/SCRUM-99-validation-commande` du dépôt `order`) et sera mise à jour avec SCRUM-110.
+> Conventions communes (enveloppe, versions, publication, consommation) et contrat complet de
+> chaque événement : **catalogue d'événements du dépôt `gateway`** (`docs/EVENTS.md`,
+> SCRUM-110). Ce fichier décrit ce que la Livraison en fait. Toute évolution d'un événement se
+> décrit d'abord dans le catalogue commun.
 
 ## Topologie
 
@@ -170,10 +171,12 @@ clé `delivery.status_changed`, et un traitement idempotent.
 
 ## Tester avec la Commande en local
 
-Chaque service lance son propre RabbitMQ. Pour que la Livraison reçoive les événements de la
-Commande lancée sur la même machine, la brancher sur le RabbitMQ de la Commande, dans `.env` :
+Chaque dépôt lance son propre RabbitMQ, pratique pour travailler seul. Pour échanger les
+événements avec la Commande et le Reporting lancés sur la même machine, brancher tous les
+services sur le **bus commun** du dépôt `gateway` (lancé avec Kong, `docker compose up -d`),
+dans `.env` :
 
 ```bash
-EVENT_BUS_URL_FROM_DOCKER=amqp://goodfood:goodfood@host.docker.internal:5672/%2f   # API dans Docker
-EVENT_BUS_URL=amqp://goodfood:goodfood@localhost:5672/%2f                          # cargo run
+EVENT_BUS_URL_FROM_DOCKER=amqp://goodfood:goodfood@event-bus:5672/%2f   # API dans Docker
+EVENT_BUS_URL=amqp://goodfood:goodfood@localhost:5670/%2f               # cargo run
 ```
