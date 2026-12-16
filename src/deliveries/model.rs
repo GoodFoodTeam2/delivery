@@ -204,6 +204,8 @@ pub(crate) mod tests {
                     postal_code: "31000".to_string(),
                     city: "Toulouse".to_string(),
                     country_iso_code: "FR".to_string(),
+                    latitude: None,
+                    longitude: None,
                     instructions: None,
                 },
                 contact: DeliveryContact {

@@ -54,7 +54,7 @@ Commande validée (pas encore payée). Champs lus par la Livraison ; les autres 
 | `orderId`, `orderNumber`, `customerId`, `restaurantId` | Références copiées dans la livraison |
 | `submittedAt` | Heure de validation : référence pour vérifier le créneau |
 | `currency`, `totals.shippingTotalCents` | Frais de livraison |
-| `delivery.address` | Adresse de livraison (`line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`) |
+| `delivery.address` | Adresse de livraison (`line1`, `line2`, `postalCode`, `city`, `countryIsoCode`, `instructions`, paire facultative `latitude` / `longitude`) |
 | `delivery.contact` | `firstName`, `lastName`, `phone` |
 | `delivery.requestedAt` | Début du créneau choisi (ISO 8601, champ `requestedDeliveryAt` de `POST /v1/orders` côté Commande, PR GoodFoodTeam2/order#8). Absent ou `null` : dès que possible |
 
