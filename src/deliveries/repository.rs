@@ -218,7 +218,13 @@ pub async fn list_for_courier(
     limit: u32,
     include_delivered: bool,
 ) -> mongodb::error::Result<Page> {
-    find_page(db, courier_query(courier_id, include_delivered), page, limit).await
+    find_page(
+        db,
+        courier_query(courier_id, include_delivered),
+        page,
+        limit,
+    )
+    .await
 }
 
 /// Filtre MongoDB des livraisons d'un livreur.

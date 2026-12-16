@@ -213,7 +213,11 @@ pub async fn list_mine(
     check_pagination(query.page, query.limit)?;
 
     let Page { items, total } = repository::list_for_courier(
-        &state.db, &user.id, query.page, query.limit, query.include_delivered,
+        &state.db,
+        &user.id,
+        query.page,
+        query.limit,
+        query.include_delivered,
     )
     .await
     .map_err(database_unavailable)?;
