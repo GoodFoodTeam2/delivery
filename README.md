@@ -203,6 +203,9 @@ Commande, pas de cette route) ou si la raison d'un échec manque.
 Chaque livraison porte aussi `courierId` / `courierAssignedAt` (livreur affecté, `null` sinon),
 `late` et `delayMinutes` (voir ci-dessous).
 
+La route client `GET /v1/deliveries/{deliveryId}/tracking` inclut les coordonnées facultatives
+`address.latitude` et `address.longitude` lorsque la commande les a fournies.
+
 ### Logistique du franchisé (back-office)
 
 `GET /v1/back-office/restaurants/{restaurantId}/deliveries` liste les livraisons du
