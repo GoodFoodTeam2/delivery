@@ -126,6 +126,9 @@ pub struct PageQuery {
     /// Taille de page, de 1 à 100 (défaut : 20).
     #[serde(default = "default_limit")]
     pub limit: u32,
+    /// Inclut les courses déjà livrées par ce livreur.
+    #[serde(default)]
+    pub include_delivered: bool,
 }
 
 fn first_page() -> u32 {
@@ -209,10 +212,11 @@ pub async fn list_mine(
     let Query(query) = query.map_err(invalid_query)?;
     check_pagination(query.page, query.limit)?;
 
-    let Page { items, total } =
-        repository::list_for_courier(&state.db, &user.id, query.page, query.limit)
-            .await
-            .map_err(database_unavailable)?;
+    let Page { items, total } = repository::list_for_courier(
+        &state.db, &user.id, query.page, query.limit, query.include_delivered,
+    )
+    .await
+    .map_err(database_unavailable)?;
     let now = state.clock.now();
     Ok(Json(DeliveryPage {
         items: items
