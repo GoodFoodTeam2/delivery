@@ -210,23 +210,33 @@ pub fn available_query(restaurant_id: Option<&str>) -> Document {
     query
 }
 
-/// Livraisons affectées au livreur qui ne sont pas terminées (à récupérer ou en cours).
+/// Livraisons actives du livreur et, sur demande, celles qu'il a livrées.
 pub async fn list_for_courier(
     db: &Database,
     courier_id: &str,
     page: u32,
     limit: u32,
+    include_delivered: bool,
 ) -> mongodb::error::Result<Page> {
-    find_page(db, courier_query(courier_id), page, limit).await
+    find_page(
+        db,
+        courier_query(courier_id, include_delivered),
+        page,
+        limit,
+    )
+    .await
 }
 
-/// Filtre MongoDB des livraisons en cours d'un livreur.
-pub fn courier_query(courier_id: &str) -> Document {
-    let active: Vec<&str> = ACTIVE_STATUSES
+/// Filtre MongoDB des livraisons d'un livreur.
+pub fn courier_query(courier_id: &str, include_delivered: bool) -> Document {
+    let mut statuses: Vec<&str> = ACTIVE_STATUSES
         .iter()
         .map(|status| status.as_str())
         .collect();
-    doc! { "assignment.courierId": courier_id, "status": { "$in": active } }
+    if include_delivered {
+        statuses.push(DeliveryStatus::Delivered.as_str());
+    }
+    doc! { "assignment.courierId": courier_id, "status": { "$in": statuses } }
 }
 
 /// Réserve la livraison pour le livreur de `assignment`, seulement si elle est encore prête
@@ -422,7 +432,7 @@ mod tests {
     #[test]
     fn courier_deliveries_are_the_unfinished_ones_assigned_to_them() {
         assert_eq!(
-            courier_query("courier-1"),
+            courier_query("courier-1", false),
             doc! {
                 "assignment.courierId": "courier-1",
                 "status": { "$in": ["scheduled", "preparing", "ready", "in_delivery"] },

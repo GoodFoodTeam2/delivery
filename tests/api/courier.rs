@@ -201,6 +201,8 @@ async fn courier_claims_a_ready_delivery_then_delivers_it() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["address"]["line1"], "12 rue de la Paix");
+    assert_eq!(body["items"][0]["name"], "Burger");
+    assert_eq!(body["items"][0]["quantity"], 2);
 
     for step in ["in_delivery", "delivered"] {
         let (status, body) = api
@@ -208,6 +210,23 @@ async fn courier_claims_a_ready_delivery_then_delivers_it() {
             .await;
         assert_eq!(status, StatusCode::OK, "{step} : {body}");
     }
+
+    let (status, body) = api
+        .get(
+            "/v1/deliveries/mine?includeDelivered=true",
+            Some(&courier()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["status"], "delivered");
+
+    let (_, body) = api
+        .get(
+            "/v1/deliveries/mine?includeDelivered=true",
+            Some(&other_courier()),
+        )
+        .await;
+    assert_eq!(body["total"], 0);
 
     api.cleanup().await;
 }

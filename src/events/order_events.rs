@@ -42,7 +42,26 @@ pub struct OrderCreatedV1 {
     pub submitted_at: DateTime<Utc>,
     pub currency: String,
     pub totals: OrderTotals,
+    #[serde(default)]
+    pub items: Vec<DeliveryItem>,
     pub delivery: OrderDelivery,
+}
+
+/// Contenu du colis à emporter, sans prix ni données de paiement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryItem {
+    pub name: String,
+    pub quantity: u32,
+    #[serde(default)]
+    pub choices: Vec<DeliveryItemChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryItemChoice {
+    pub option_label: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

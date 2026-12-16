@@ -108,6 +108,7 @@ pub fn order() -> OrderCreatedV1 {
         "restaurantId": RESTAURANT_ID,
         "submittedAt": "2026-11-18T10:00:00Z",
         "currency": "EUR",
+        "items": [{ "name": "Burger", "quantity": 2 }],
         "totals": { "shippingTotalCents": 290 },
         "delivery": {
             "address": {

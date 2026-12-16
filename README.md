@@ -251,8 +251,8 @@ Routes réservées au rôle `Courier` (`403` pour les autres rôles).
   parti ; `204`, la commande redevient disponible. `404` si la livraison ne lui est pas
   affectée, `409` s'il est déjà parti.
 - `GET /v1/deliveries/mine` : ses livraisons planifiées, en préparation, prêtes ou en cours,
-  par créneau, avec le détail complet (reprise du parcours après un redémarrage de
-  l'application).
+  par créneau, avec le détail complet dont les articles. Le paramètre `includeDelivered=true`
+  ajoute les courses déjà livrées par ce livreur.
 
 Ensuite, le livreur récupère la commande et la livre avec la route de statut
 (`in_delivery`, puis `delivered` ou `failed`) et envoie sa position pendant la livraison.
