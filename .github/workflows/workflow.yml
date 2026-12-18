@@ -69,12 +69,16 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@cargo-nextest
+      - name: Install cargo-nextest and cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
 
       # Base de test : replica set à un nœud, nécessaire aux transactions (outbox).
       # Lancée à la main : un service GitHub Actions ne peut pas recevoir --replSet.
@@ -94,8 +98,9 @@ jobs:
           docker logs mongo
           exit 1
 
-      - name: Run Tests
-        run: cargo nextest run
+      # Seuil de couverture des lignes (main.rs, le démarrage, est exclu)
+      - name: Run Tests with coverage
+        run: cargo llvm-cov nextest --ignore-filename-regex 'src/main.rs' --fail-under-lines 85
 
   # Failles connues des dépendances (base RustSec) : échoue sur une vulnérabilité. Les
   # avertissements (crate non maintenue, version retirée) sont affichés sans faire échouer.

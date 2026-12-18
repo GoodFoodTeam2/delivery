@@ -349,6 +349,7 @@ aussi ce fichier ; une variable déjà définie dans l'environnement est priorit
 | `cargo fmt --all`                           | Formater le code                            |
 | `cargo fmt --all --check`                   | Vérifier le formatage sans modifier         |
 | `cargo nextest run`                         | Tests (comme en CI) ; `cargo test` sinon    |
+| `cargo llvm-cov nextest --fail-under-lines 85` | Tests avec seuil de couverture (CI)      |
 | `cargo audit`                               | Failles connues des dépendances (RustSec), comme en CI |
 
 Les tests d'intégration ont besoin de MongoDB et de RabbitMQ : lancer
