@@ -1,0 +1,56 @@
+name: Validation Sonar SCRUM-165
+
+on:
+  push:
+    branches: [feat/SCRUM-165-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    name: Analyse de main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Récupérer le code de la branche analysée
+        uses: actions/checkout@v4
+        with:
+          ref: 3bdfdb879dd90d6e54c566d345fd0951b428dacf
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Générer la couverture des tests unitaires et le rapport Clippy
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --locked --lib --lcov --output-path coverage/lcov.info
+          cargo clippy --locked --all-targets --message-format=json -- -D warnings > coverage/clippy.json
+          test -s coverage/lcov.info
+      - name: Obtenir un jeton temporaire SonarQube
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad
+        id: sonar_auth
+        with:
+          export-env: false
+      - name: Publier l’analyse et attendre le Quality Gate
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_TOKEN: ${{ steps.sonar_auth.outputs.sonar-token }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key }}
+            -Dsonar.branch.name=main
+            -Dsonar.scm.revision=3bdfdb879dd90d6e54c566d345fd0951b428dacf
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.sources=src,.github/workflows
+            -Dsonar.tests=tests
+            -Dsonar.rust.clippy.enable=false
+            -Dsonar.rust.clippyReport.reportPaths=coverage/clippy.json
+            -Dsonar.rust.lcov.reportPaths=coverage/lcov.info
