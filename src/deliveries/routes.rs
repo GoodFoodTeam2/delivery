@@ -16,7 +16,7 @@ use crate::deliveries::repository::{self, DeliveryKey};
 use crate::deliveries::status::{DeliveryStatus, ManualStatus, Transition, manual_transition};
 use crate::deliveries::{access, logistics, service};
 use crate::error::{ApiError, ErrorBody};
-use crate::events::order_events::{DeliveryAddress, DeliveryContact};
+use crate::events::order_events::{DeliveryAddress, DeliveryContact, DeliveryItem};
 
 /// Longueur maximale de la raison d'un changement de statut.
 pub const MAX_REASON_LENGTH: usize = 500;
@@ -49,6 +49,8 @@ pub struct DeliveryResponse {
     pub status_history: Vec<StatusHistoryEntry>,
     pub address: DeliveryAddress,
     pub contact: DeliveryContact,
+    /// Contenu de la course, disponible après affectation au livreur.
+    pub items: Vec<DeliveryItem>,
     /// Frais de livraison, en centimes.
     pub delivery_fee_cents: i64,
     pub currency: String,
@@ -106,6 +108,7 @@ impl DeliveryResponse {
                 .collect(),
             address: delivery.address,
             contact: delivery.contact,
+            items: delivery.items,
             delivery_fee_cents: delivery.delivery_fee_cents,
             currency: delivery.currency,
             courier_id,

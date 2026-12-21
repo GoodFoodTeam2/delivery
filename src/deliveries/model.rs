@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::deliveries::planning::Planned;
 use crate::deliveries::status::DeliveryStatus;
-use crate::events::order_events::{DeliveryAddress, DeliveryContact, OrderCreatedV1};
+use crate::events::order_events::{DeliveryAddress, DeliveryContact, DeliveryItem, OrderCreatedV1};
 
 /// Livraison d'une commande. Les données de la commande utiles à la livraison (adresse,
 /// contact, frais) sont copiées au moment de la création : historique figé.
@@ -29,6 +29,9 @@ pub struct Delivery {
     pub scheduled_at: bson::DateTime,
     pub address: DeliveryAddress,
     pub contact: DeliveryContact,
+    /// Vide pour les livraisons enregistrées avant la copie du contenu.
+    #[serde(default)]
+    pub items: Vec<DeliveryItem>,
     /// Frais de livraison, en centimes.
     pub delivery_fee_cents: i64,
     pub currency: String,
@@ -150,6 +153,7 @@ impl Delivery {
             scheduled_at: to_bson(planned.scheduled_at),
             address: order.delivery.address.clone(),
             contact: order.delivery.contact.clone(),
+            items: order.items.clone(),
             delivery_fee_cents: order.totals.shipping_total_cents,
             currency: order.currency.clone(),
             status_history: vec![StatusChange {
@@ -197,6 +201,7 @@ pub(crate) mod tests {
             totals: OrderTotals {
                 shipping_total_cents: 290,
             },
+            items: vec![],
             delivery: OrderDelivery {
                 address: DeliveryAddress {
                     line1: "12 rue de la Paix".to_string(),
@@ -204,6 +209,8 @@ pub(crate) mod tests {
                     postal_code: "31000".to_string(),
                     city: "Toulouse".to_string(),
                     country_iso_code: "FR".to_string(),
+                    latitude: None,
+                    longitude: None,
                     instructions: None,
                 },
                 contact: DeliveryContact {

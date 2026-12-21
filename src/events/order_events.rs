@@ -42,7 +42,26 @@ pub struct OrderCreatedV1 {
     pub submitted_at: DateTime<Utc>,
     pub currency: String,
     pub totals: OrderTotals,
+    #[serde(default)]
+    pub items: Vec<DeliveryItem>,
     pub delivery: OrderDelivery,
+}
+
+/// Contenu du colis à emporter, sans prix ni données de paiement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryItem {
+    pub name: String,
+    pub quantity: u32,
+    #[serde(default)]
+    pub choices: Vec<DeliveryItemChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryItemChoice {
+    pub option_label: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -64,7 +83,7 @@ pub struct OrderDelivery {
 }
 
 /// Copié tel quel dans la livraison.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryAddress {
     pub line1: String,
@@ -73,6 +92,11 @@ pub struct DeliveryAddress {
     pub postal_code: String,
     pub city: String,
     pub country_iso_code: String,
+    /// Coordonnées facultatives de la destination (degrés décimaux).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
     /// Indications pour le livreur (digicode, étage…).
     #[serde(default)]
     pub instructions: Option<String>,
@@ -188,6 +212,21 @@ mod tests {
         json["data"]["delivery"]["requestedAt"] = serde_json::Value::Null;
         let event: Envelope<OrderCreatedV1> = serde_json::from_value(json).unwrap();
         assert_eq!(event.data.delivery.requested_at, None);
+    }
+
+    #[test]
+    fn reads_optional_destination_coordinates() {
+        let json = order_created_json();
+        let legacy: Envelope<OrderCreatedV1> = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(legacy.data.delivery.address.latitude, None);
+        assert_eq!(legacy.data.delivery.address.longitude, None);
+
+        let mut located = json;
+        located["data"]["delivery"]["address"]["latitude"] = serde_json::json!(43.6);
+        located["data"]["delivery"]["address"]["longitude"] = serde_json::json!(1.44);
+        let event: Envelope<OrderCreatedV1> = serde_json::from_value(located).unwrap();
+        assert_eq!(event.data.delivery.address.latitude, Some(43.6));
+        assert_eq!(event.data.delivery.address.longitude, Some(1.44));
     }
 
     #[test]
