@@ -1,2 +1,5 @@
+/coverage/
 /target
 .env
+.env.*
+!.env.example
