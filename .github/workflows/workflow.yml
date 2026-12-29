@@ -108,7 +108,7 @@ jobs:
       - name: Run Tests
         run: |
           mkdir -p coverage
-          cargo llvm-cov nextest --locked --lcov --output-path coverage/lcov.info
+          cargo llvm-cov nextest --locked --ignore-filename-regex 'src/main.rs' --fail-under-lines 85 --lcov --output-path coverage/lcov.info
       - uses: actions/upload-artifact@v4
         with:
           name: sonar-rust-coverage
